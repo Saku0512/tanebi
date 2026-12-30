@@ -53,8 +53,35 @@ type ReturnStmt struct {
 	Source    source.Span
 }
 
+// VariableDecl binds an integer variable to an initializer value.
+type VariableDecl struct {
+	Keyword     token.Token
+	Name        token.Token
+	Colon       token.Token
+	Type        token.Token
+	Assign      token.Token
+	Initializer Expr
+	Semicolon   token.Token
+	Source      source.Span
+}
+
+// Assignment replaces the value stored in an existing variable.
+type Assignment struct {
+	Name      token.Token
+	Assign    token.Token
+	Value     Expr
+	Semicolon token.Token
+	Source    source.Span
+}
+
 // IntegerLiteral is an unvalidated decimal integer spelling.
 type IntegerLiteral struct {
+	Token  token.Token
+	Source source.Span
+}
+
+// Identifier refers to a variable by name.
+type Identifier struct {
 	Token  token.Token
 	Source source.Span
 }
@@ -79,12 +106,18 @@ func (node *Program) Span() source.Span        { return node.Source }
 func (node *FunctionDecl) Span() source.Span   { return node.Source }
 func (node *BlockStmt) Span() source.Span      { return node.Source }
 func (node *ReturnStmt) Span() source.Span     { return node.Source }
+func (node *VariableDecl) Span() source.Span   { return node.Source }
+func (node *Assignment) Span() source.Span     { return node.Source }
 func (node *IntegerLiteral) Span() source.Span { return node.Source }
+func (node *Identifier) Span() source.Span     { return node.Source }
 func (node *UnaryExpr) Span() source.Span      { return node.Source }
 func (node *BinaryExpr) Span() source.Span     { return node.Source }
 
-func (*ReturnStmt) stmtNode() {}
+func (*ReturnStmt) stmtNode()   {}
+func (*VariableDecl) stmtNode() {}
+func (*Assignment) stmtNode()   {}
 
 func (*IntegerLiteral) exprNode() {}
+func (*Identifier) exprNode()     {}
 func (*UnaryExpr) exprNode()      {}
 func (*BinaryExpr) exprNode()     {}

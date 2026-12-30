@@ -22,7 +22,7 @@ func (err *Error) Error() string {
 	return fmt.Sprintf("%s:%d:%d: %s", err.Filename, err.Position.Line, err.Position.Column, err.Message)
 }
 
-// Parse converts a complete lexer token stream into the Chapter 6 AST subset.
+// Parse converts a complete lexer token stream into the Chapter 8 AST subset.
 func Parse(filename string, input []byte, tokens []token.Token) (*ast.Program, error) {
 	if len(tokens) == 0 || tokens[len(tokens)-1].Kind != token.EOF {
 		span := source.Span{Start: len(input), End: len(input)}
@@ -123,10 +123,7 @@ func (parser *parser) parseBlock() (*ast.BlockStmt, error) {
 		if parser.current().Kind == token.EOF {
 			return nil, parser.unexpected("}")
 		}
-		if parser.current().Kind != token.Return {
-			return nil, parser.unexpected("return statement or }")
-		}
-		statement, err := parser.parseReturnStatement()
+		statement, err := parser.parseStatement()
 		if err != nil {
 			return nil, err
 		}
@@ -140,6 +137,86 @@ func (parser *parser) parseBlock() (*ast.BlockStmt, error) {
 	return &ast.BlockStmt{
 		Statements: statements,
 		Source:     source.Span{Start: leftBrace.Span.Start, End: rightBrace.Span.End},
+	}, nil
+}
+
+func (parser *parser) parseStatement() (ast.Stmt, error) {
+	switch parser.current().Kind {
+	case token.Return:
+		return parser.parseReturnStatement()
+	case token.Let:
+		return parser.parseVariableDeclaration()
+	case token.Identifier:
+		return parser.parseAssignment()
+	default:
+		return nil, parser.unexpected("return, let, assignment, or }")
+	}
+}
+
+func (parser *parser) parseVariableDeclaration() (*ast.VariableDecl, error) {
+	keyword, err := parser.expect(token.Let, "let")
+	if err != nil {
+		return nil, err
+	}
+	name, err := parser.expect(token.Identifier, "variable name identifier")
+	if err != nil {
+		return nil, err
+	}
+	colon, err := parser.expect(token.Colon, ":")
+	if err != nil {
+		return nil, err
+	}
+	typeToken, err := parser.expect(token.IntType, "int variable type")
+	if err != nil {
+		return nil, err
+	}
+	assign, err := parser.expect(token.Assign, "=")
+	if err != nil {
+		return nil, err
+	}
+	initializer, err := parser.parseExpression()
+	if err != nil {
+		return nil, err
+	}
+	semicolon, err := parser.expect(token.Semicolon, ";")
+	if err != nil {
+		return nil, err
+	}
+	return &ast.VariableDecl{
+		Keyword:     keyword,
+		Name:        name,
+		Colon:       colon,
+		Type:        typeToken,
+		Assign:      assign,
+		Initializer: initializer,
+		Semicolon:   semicolon,
+		Source:      source.Span{Start: keyword.Span.Start, End: semicolon.Span.End},
+	}, nil
+}
+
+func (parser *parser) parseAssignment() (*ast.Assignment, error) {
+	name, err := parser.expect(token.Identifier, "variable name identifier")
+	if err != nil {
+		return nil, err
+	}
+	assign, err := parser.expect(token.Assign, "=")
+	if err != nil {
+		return nil, err
+	}
+	value, err := parser.parseExpression()
+	if err != nil {
+		return nil, err
+	}
+	semicolon, err := parser.expect(token.Semicolon, ";")
+	if err != nil {
+		return nil, err
+	}
+	return &ast.Assignment{
+		Name:      name,
+		Assign:    assign,
+		Value:     value,
+		Semicolon: semicolon,
+		Source:    source.Span{Start: name.Span.Start, End: semicolon.Span.End},
 	}, nil
 }
 
@@ -231,6 +308,10 @@ func (parser *parser) parseUnary() (ast.Expr, error) {
 }
 
 func (parser *parser) parsePrimary() (ast.Expr, error) {
+	if parser.current().Kind == token.Identifier {
+		identifier := parser.advance()
+		return &ast.Identifier{Token: identifier, Source: identifier.Span}, nil
+	}
 	if parser.current().Kind == token.Integer {
 		literal := parser.advance()
 		return &ast.IntegerLiteral{Token: literal, Source: literal.Span}, nil
@@ -246,7 +327,7 @@ func (parser *parser) parsePrimary() (ast.Expr, error) {
 		}
 		return expression, nil
 	}
-	return nil, parser.unexpected("integer expression or (")
+	return nil, parser.unexpected("identifier, integer expression, or (")
 }
 
 func (parser *parser) current() token.Token {

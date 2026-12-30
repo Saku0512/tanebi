@@ -41,8 +41,17 @@ func formatNode(node Node) formattedNode {
 		return formattedNode{label: "Block", children: children}
 	case *ReturnStmt:
 		return formattedNode{label: "Return", children: []formattedNode{formatNode(node.Value)}}
+	case *VariableDecl:
+		return formattedNode{
+			label:    fmt.Sprintf("Let %s: %s", node.Name.Literal, node.Type.Literal),
+			children: []formattedNode{formatNode(node.Initializer)},
+		}
+	case *Assignment:
+		return formattedNode{label: "Assign " + node.Name.Literal, children: []formattedNode{formatNode(node.Value)}}
 	case *IntegerLiteral:
 		return formattedNode{label: "Integer " + node.Token.Literal}
+	case *Identifier:
+		return formattedNode{label: "Identifier " + node.Token.Literal}
 	case *UnaryExpr:
 		return formattedNode{label: "Unary " + node.Operator.Literal, children: []formattedNode{formatNode(node.Operand)}}
 	case *BinaryExpr:

@@ -83,7 +83,7 @@ func TestParseRejectsMalformedStructure(t *testing.T) {
 		{name: "missing function name", input: "fn (): int { return 0; }", wantLine: 1, wantColumn: 4, wantMessage: "identifier"},
 		{name: "non-empty parameters", input: "fn main(x): int { return 0; }", wantLine: 1, wantColumn: 9, wantMessage: ")"},
 		{name: "non-int return type", input: "fn main(): bool { return 0; }", wantLine: 1, wantColumn: 12, wantMessage: "int"},
-		{name: "unsupported statement", input: "fn main(): int { let x: int = 0; }", wantLine: 1, wantColumn: 18, wantMessage: "return"},
+		{name: "unsupported statement", input: "fn main(): int { print(0); }", wantLine: 1, wantColumn: 18, wantMessage: "return"},
 		{name: "missing semicolon", input: "fn main(): int { return 0 }", wantLine: 1, wantColumn: 27, wantMessage: ";"},
 		{name: "missing closing brace", input: "fn main(): int { return 0;", wantLine: 1, wantColumn: 27, wantMessage: "}"},
 		{name: "extra non-function input", input: "fn main(): int { return 0; } 42", wantLine: 1, wantColumn: 30, wantMessage: "fn"},
@@ -218,6 +218,78 @@ func TestParseRejectsMalformedExpression(t *testing.T) {
 			}
 			if !strings.Contains(parseError.Message, test.wantMessage) {
 				t.Fatalf("message = %q, want substring %q", parseError.Message, test.wantMessage)
+			}
+		})
+	}
+}
+
+func TestParseVariableDeclarationAssignmentAndReference(t *testing.T) {
+	inputText := "fn main(): int {\n    let x: int = 10;\n    x = x + 20;\n    return x;\n}\n"
+	program := parseSource(t, []byte(inputText))
+	statements := program.Functions[0].Body.Statements
+	if len(statements) != 3 {
+		t.Fatalf("statement count = %d, want 3", len(statements))
+	}
+
+	declaration, ok := statements[0].(*ast.VariableDecl)
+	if !ok {
+		t.Fatalf("statement 0 = %T, want *ast.VariableDecl", statements[0])
+	}
+	if declaration.Name.Literal != "x" || declaration.Type.Kind != token.IntType {
+		t.Fatalf("declaration name/type = %+v/%+v", declaration.Name, declaration.Type)
+	}
+	declarationStart := strings.Index(inputText, "let x")
+	declarationEnd := strings.Index(inputText, ";") + 1
+	if declaration.Span() != (source.Span{Start: declarationStart, End: declarationEnd}) {
+		t.Fatalf("declaration span = %+v", declaration.Span())
+	}
+
+	assignment, ok := statements[1].(*ast.Assignment)
+	if !ok {
+		t.Fatalf("statement 1 = %T, want *ast.Assignment", statements[1])
+	}
+	if assignment.Name.Literal != "x" {
+		t.Fatalf("assignment name = %q", assignment.Name.Literal)
+	}
+	binary, ok := assignment.Value.(*ast.BinaryExpr)
+	if !ok {
+		t.Fatalf("assignment value = %T, want *ast.BinaryExpr", assignment.Value)
+	}
+	identifier, ok := binary.Left.(*ast.Identifier)
+	if !ok || identifier.Token.Literal != "x" || identifier.Span() != identifier.Token.Span {
+		t.Fatalf("assignment identifier = %#v", binary.Left)
+	}
+
+	returnStatement := statements[2].(*ast.ReturnStmt)
+	returnIdentifier, ok := returnStatement.Value.(*ast.Identifier)
+	if !ok || returnIdentifier.Token.Literal != "x" {
+		t.Fatalf("return value = %#v, want identifier x", returnStatement.Value)
+	}
+}
+
+func TestParseRejectsMalformedVariableStatement(t *testing.T) {
+	tests := []struct {
+		name        string
+		statement   string
+		wantMessage string
+	}{
+		{name: "missing name", statement: "let : int = 1;", wantMessage: "identifier"},
+		{name: "missing int type", statement: "let x: bool = 1;", wantMessage: "int"},
+		{name: "missing assign", statement: "let x: int 1;", wantMessage: "="},
+		{name: "missing semicolon", statement: "let x: int = 1", wantMessage: ";"},
+		{name: "identifier statement is not assignment", statement: "x + 1;", wantMessage: "="},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			input := []byte("fn main(): int { " + test.statement + " return 0; }")
+			tokens, err := lexer.Lex("variable.tbi", input)
+			if err != nil {
+				t.Fatalf("Lex() error = %v", err)
+			}
+			_, err = parser.Parse("variable.tbi", input, tokens)
+			if err == nil || !strings.Contains(err.Error(), test.wantMessage) {
+				t.Fatalf("Parse() error = %v, want substring %q", err, test.wantMessage)
 			}
 		})
 	}

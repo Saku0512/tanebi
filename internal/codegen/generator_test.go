@@ -145,9 +145,141 @@ func TestGenerateIntegerLiteralBoundaries(t *testing.T) {
 	}
 }
 
+func TestGenerateVariableStorageAndReferences(t *testing.T) {
+	ir, err := generateSource(t, `fn main(): int {
+    let x: int = 10;
+    x = x + 20;
+    let y: int = x * 2;
+    return y;
+}`)
+	if err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+
+	wants := []string{
+		"  %var.0 = alloca i32",
+		"  %var.1 = alloca i32",
+		"  store i32 10, ptr %var.0",
+		"  %v0 = load i32, ptr %var.0",
+		"  %v1 = add i32 %v0, 20",
+		"  store i32 %v1, ptr %var.0",
+		"  %v2 = load i32, ptr %var.0",
+		"  %v3 = mul i32 %v2, 2",
+		"  store i32 %v3, ptr %var.1",
+		"  %v4 = load i32, ptr %var.1",
+		"  ret i32 %v4",
+	}
+	for _, want := range wants {
+		if !strings.Contains(ir, want) {
+			t.Fatalf("generated IR lacks %q:\n%s", want, ir)
+		}
+	}
+	if strings.Count(ir, "alloca i32") != 2 {
+		t.Fatalf("alloca count = %d, want 2:\n%s", strings.Count(ir, "alloca i32"), ir)
+	}
+	if strings.Index(ir, "%var.1 = alloca") > strings.Index(ir, "store i32 10") {
+		t.Fatalf("all allocas must precede executable stores:\n%s", ir)
+	}
+}
+
+func TestGenerateVariableInitializerWithDivisionCompiles(t *testing.T) {
+	ir, err := generateSource(t, `fn main(): int {
+    let denominator: int = 5;
+    let quotient: int = 100 / denominator;
+    return quotient;
+}`)
+	if err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+	if strings.Index(ir, "%var.1 = alloca") > strings.Index(ir, "store i32 5") {
+		t.Fatalf("allocas are not grouped at the top of entry:\n%s", ir)
+	}
+	outputPath := filepath.Join(t.TempDir(), "variable-division")
+	if err := toolchain.NewClang("clang").Compile(context.Background(), ir, outputPath); err != nil {
+		t.Fatalf("Compile() error = %v\nIR:\n%s", err, ir)
+	}
+	err = exec.Command(outputPath).Run()
+	var exitError *exec.ExitError
+	if !errors.As(err, &exitError) || exitError.ExitCode() != 20 {
+		t.Fatalf("program error = %v, want exit status 20", err)
+	}
+}
+
+func TestGenerateRejectsInvalidVariableResolution(t *testing.T) {
+	tests := []struct {
+		name        string
+		source      string
+		marked      string
+		wantMessage string
+	}{
+		{
+			name:        "undeclared reference",
+			source:      "fn main(): int { return missing; }",
+			marked:      "missing",
+			wantMessage: `undeclared variable "missing"`,
+		},
+		{
+			name:        "assignment before declaration",
+			source:      "fn main(): int { x = 1; let x: int = 2; return x; }",
+			marked:      "x = 1",
+			wantMessage: `undeclared variable "x"`,
+		},
+		{
+			name:        "self reference",
+			source:      "fn main(): int { let x: int = x; return x; }",
+			marked:      "x; return",
+			wantMessage: `undeclared variable "x"`,
+		},
+		{
+			name:        "duplicate declaration",
+			source:      "fn main(): int { let x: int = 1; x = 2; let x: int = 3; return x; }",
+			marked:      "let x: int = 3",
+			wantMessage: `duplicate variable "x"`,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := generateSource(t, test.source)
+			if err == nil {
+				t.Fatal("Generate() error = nil, want name resolution error")
+			}
+			var generateError *codegen.Error
+			if !errors.As(err, &generateError) {
+				t.Fatalf("error type = %T, want *codegen.Error", err)
+			}
+			if generateError.Message != test.wantMessage {
+				t.Fatalf("message = %q, want %q", generateError.Message, test.wantMessage)
+			}
+			markedOffset := strings.Index(test.source, test.marked)
+			if markedOffset < 0 {
+				t.Fatalf("test marker %q not found", test.marked)
+			}
+			if test.name == "self reference" {
+				markedOffset = strings.Index(test.source[markedOffset:], "x") + markedOffset
+			}
+			if test.name == "duplicate declaration" {
+				markedOffset += len("let ")
+			}
+			wantSpan := source.Span{Start: markedOffset, End: markedOffset + 1}
+			if test.name == "undeclared reference" {
+				wantSpan.End = markedOffset + len("missing")
+			}
+			if generateError.Span != wantSpan {
+				t.Fatalf("span = %+v, want %+v", generateError.Span, wantSpan)
+			}
+		})
+	}
+}
+
 func generateExpression(t *testing.T, expression string) (string, error) {
 	t.Helper()
-	input := []byte("fn main(): int { return " + expression + "; }")
+	return generateSource(t, "fn main(): int { return "+expression+"; }")
+}
+
+func generateSource(t *testing.T, text string) (string, error) {
+	t.Helper()
+	input := []byte(text)
 	tokens, err := lexer.Lex("expression.tbi", input)
 	if err != nil {
 		t.Fatalf("Lex() error = %v", err)
