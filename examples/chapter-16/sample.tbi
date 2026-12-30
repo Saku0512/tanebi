@@ -1,0 +1,28 @@
+fn factorial(value: int): int {
+    if value <= 1 {
+        return 1;
+    } else {
+        return value * factorial(value - 1);
+    }
+}
+
+fn count_to(limit: int): int {
+    let current: int = 0;
+    while current < limit {
+        current = current + 1;
+    }
+    return current;
+}
+
+fn main(): int {
+    print("Enter a non-negative integer:");
+    let value: int = input();
+    if value < 0 {
+        print("value must be non-negative");
+        return 1;
+    }
+    let checked: int = count_to(value);
+    print("factorial:");
+    print(factorial(checked));
+    return 0;
+}
