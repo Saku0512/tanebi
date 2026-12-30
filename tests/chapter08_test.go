@@ -49,7 +49,7 @@ func TestChapter08UndeclaredVariableDiagnosticIsPositioned(t *testing.T) {
 	if err == nil {
 		t.Fatal("observer error = nil, want undeclared-variable error")
 	}
-	if !strings.Contains(stderr, invalid+`:2:12: undeclared variable "missing"`) {
+	if !strings.Contains(stderr, invalid+`:2:12: semantic error: undeclared variable "missing"`) {
 		t.Fatalf("stderr = %q, want positioned undeclared-variable diagnostic", stderr)
 	}
 

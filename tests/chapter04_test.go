@@ -24,6 +24,7 @@ func TestChapter04FixedModuleProducesExecutableReturning42(t *testing.T) {
 
 type commandResult struct {
 	exitCode int
+	stdout   string
 	stderr   string
 }
 
@@ -41,23 +42,30 @@ func buildTanebi(t *testing.T) string {
 }
 
 func runCommand(t *testing.T, env []string, name string, args ...string) commandResult {
+	return runCommandInDir(t, "", env, name, args...)
+}
+
+func runCommandInDir(t *testing.T, directory string, env []string, name string, args ...string) commandResult {
 	t.Helper()
 
 	cmd := exec.Command(name, args...)
+	cmd.Dir = directory
 	if env != nil {
 		cmd.Env = env
 	}
+	var stdout strings.Builder
 	var stderr strings.Builder
+	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err := cmd.Run()
 	if err == nil {
-		return commandResult{exitCode: 0, stderr: stderr.String()}
+		return commandResult{exitCode: 0, stdout: stdout.String(), stderr: stderr.String()}
 	}
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) {
 		t.Fatalf("run %q: %v", name, err)
 	}
-	return commandResult{exitCode: exitErr.ExitCode(), stderr: stderr.String()}
+	return commandResult{exitCode: exitErr.ExitCode(), stdout: stdout.String(), stderr: stderr.String()}
 }
 
 func assertExitCode(t *testing.T, executable string, want int) {

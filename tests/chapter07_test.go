@@ -81,7 +81,6 @@ func TestChapter07CLIUsage(t *testing.T) {
 	}{
 		{name: "help", args: []string{"--help"}, wantStatus: 0, wantText: "Usage:"},
 		{name: "missing source", args: []string{"-o", filepath.Join(directory, "program")}, wantStatus: 2, wantText: "SOURCE"},
-		{name: "missing output", args: []string{sourcePath}, wantStatus: 2, wantText: "-o"},
 		{name: "multiple sources", args: []string{sourcePath, sourcePath, "-o", filepath.Join(directory, "program")}, wantStatus: 2, wantText: "exactly one"},
 		{name: "unknown option", args: []string{"--wat", sourcePath, "-o", filepath.Join(directory, "program")}, wantStatus: 2, wantText: "unknown option"},
 	}
@@ -92,8 +91,8 @@ func TestChapter07CLIUsage(t *testing.T) {
 			if result.exitCode != test.wantStatus {
 				t.Fatalf("exit = %d, want %d\nstderr:\n%s", result.exitCode, test.wantStatus, result.stderr)
 			}
-			if !strings.Contains(result.stderr, test.wantText) {
-				t.Fatalf("stderr = %q, want substring %q", result.stderr, test.wantText)
+			if !strings.Contains(result.stdout+result.stderr, test.wantText) {
+				t.Fatalf("output = %q, want substring %q", result.stdout+result.stderr, test.wantText)
 			}
 		})
 	}

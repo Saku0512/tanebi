@@ -1,0 +1,8 @@
+fn classify(value: int): bool {
+    return value >= 0;
+}
+
+fn main(): int {
+    print(classify(42));
+    return 0;
+}

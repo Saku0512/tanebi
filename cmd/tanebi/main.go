@@ -1,4 +1,4 @@
-// Command tanebi compiles one Tanebi source file to a native executable.
+// Command tanebi compiles one Tanebi source file to LLVM IR or a native executable.
 package main
 
 import (
@@ -13,13 +13,27 @@ import (
 )
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stderr))
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-func run(args []string, stderr io.Writer) int {
-	sourcePath, outputPath, help, err := parseArguments(args)
-	if help {
-		printUsage(stderr)
+const version = "0.14.0"
+
+type options struct {
+	sourcePath string
+	outputPath string
+	emitIR     bool
+	help       bool
+	version    bool
+}
+
+func run(args []string, stdout io.Writer, stderr io.Writer) int {
+	opts, err := parseArguments(args)
+	if opts.help {
+		printUsage(stdout)
+		return 0
+	}
+	if opts.version {
+		fmt.Fprintf(stdout, "tanebi %s\n", version)
 		return 0
 	}
 	if err != nil {
@@ -27,7 +41,7 @@ func run(args []string, stderr io.Writer) int {
 		printUsage(stderr)
 		return 2
 	}
-	collide, err := pathsCollide(sourcePath, outputPath)
+	collide, err := pathsCollide(opts.sourcePath, opts.outputPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: compare SOURCE and -o PATH: %v\n", err)
 		return 2
@@ -37,51 +51,81 @@ func run(args []string, stderr io.Writer) int {
 		return 2
 	}
 
-	input, err := os.ReadFile(sourcePath)
+	input, err := os.ReadFile(opts.sourcePath)
 	if err != nil {
-		fmt.Fprintf(stderr, "error: read %q: %v\n", sourcePath, err)
+		fmt.Fprintf(stderr, "error: read %q: %v\n", opts.sourcePath, err)
 		return 1
 	}
-	if err := compiler.New("clang").Compile(context.Background(), sourcePath, input, outputPath); err != nil {
+	if opts.emitIR {
+		err = compiler.EmitIR(opts.sourcePath, input, opts.outputPath)
+	} else {
+		err = compiler.New("clang").Compile(context.Background(), opts.sourcePath, input, opts.outputPath)
+	}
+	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func parseArguments(args []string) (sourcePath string, outputPath string, help bool, err error) {
+func parseArguments(args []string) (options, error) {
+	var result options
 	sources := make([]string, 0, 1)
 	for index := 0; index < len(args); index++ {
 		argument := args[index]
 		switch {
 		case argument == "--help" || argument == "-h":
-			return "", "", true, nil
+			result.help = true
+		case argument == "--version":
+			result.version = true
+		case argument == "--emit-ir":
+			if result.emitIR {
+				return options{}, fmt.Errorf("--emit-ir may be specified only once")
+			}
+			result.emitIR = true
 		case argument == "-o":
 			index++
 			if index >= len(args) || args[index] == "" {
-				return "", "", false, fmt.Errorf("-o requires PATH")
+				return options{}, fmt.Errorf("-o requires PATH")
 			}
-			if outputPath != "" {
-				return "", "", false, fmt.Errorf("-o may be specified only once")
+			if result.outputPath != "" {
+				return options{}, fmt.Errorf("-o may be specified only once")
 			}
-			outputPath = args[index]
+			result.outputPath = args[index]
 		case strings.HasPrefix(argument, "-"):
-			return "", "", false, fmt.Errorf("unknown option %q", argument)
+			return options{}, fmt.Errorf("unknown option %q", argument)
 		default:
 			sources = append(sources, argument)
 		}
 	}
+	if result.help && result.version {
+		return options{}, fmt.Errorf("--help and --version cannot be used together")
+	}
+	if result.help || result.version {
+		return result, nil
+	}
 	if len(sources) != 1 {
-		return "", "", false, fmt.Errorf("exactly one SOURCE is required")
+		return options{}, fmt.Errorf("exactly one SOURCE is required")
 	}
-	if outputPath == "" {
-		return "", "", false, fmt.Errorf("-o PATH is required")
+	result.sourcePath = sources[0]
+	if result.outputPath == "" {
+		base := filepath.Base(result.sourcePath)
+		result.outputPath = strings.TrimSuffix(base, filepath.Ext(base))
+		if result.emitIR {
+			result.outputPath += ".ll"
+		}
 	}
-	return sources[0], outputPath, false, nil
+	return result, nil
 }
 
 func printUsage(writer io.Writer) {
-	fmt.Fprintln(writer, "Usage: tanebi SOURCE -o PATH")
+	fmt.Fprintln(writer, "Usage: tanebi [OPTIONS] SOURCE")
+	fmt.Fprintln(writer)
+	fmt.Fprintln(writer, "Options:")
+	fmt.Fprintln(writer, "  -o PATH      Write the output to PATH")
+	fmt.Fprintln(writer, "  --emit-ir    Write LLVM IR without running Clang")
+	fmt.Fprintln(writer, "  -h, --help   Show this help")
+	fmt.Fprintln(writer, "  --version    Show the compiler version")
 }
 
 func pathsCollide(sourcePath string, outputPath string) (bool, error) {
