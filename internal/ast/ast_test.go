@@ -9,6 +9,7 @@ import (
 
 var (
 	_ ast.Expr = (*ast.IntegerLiteral)(nil)
+	_ ast.Expr = (*ast.BooleanLiteral)(nil)
 	_ ast.Expr = (*ast.UnaryExpr)(nil)
 	_ ast.Expr = (*ast.BinaryExpr)(nil)
 	_ ast.Expr = (*ast.Identifier)(nil)
@@ -28,7 +29,8 @@ func TestConcreteNodesReturnTheirSourceSpan(t *testing.T) {
 		{"block", &ast.BlockStmt{Source: source.Span{Start: 4, End: 7}}, source.Span{Start: 4, End: 7}},
 		{"return", &ast.ReturnStmt{Source: source.Span{Start: 7, End: 11}}, source.Span{Start: 7, End: 11}},
 		{"integer", &ast.IntegerLiteral{Source: source.Span{Start: 11, End: 16}}, source.Span{Start: 11, End: 16}},
-		{"unary", &ast.UnaryExpr{Source: source.Span{Start: 16, End: 22}}, source.Span{Start: 16, End: 22}},
+		{"boolean", &ast.BooleanLiteral{Source: source.Span{Start: 16, End: 20}}, source.Span{Start: 16, End: 20}},
+		{"unary", &ast.UnaryExpr{Source: source.Span{Start: 20, End: 22}}, source.Span{Start: 20, End: 22}},
 		{"binary", &ast.BinaryExpr{Source: source.Span{Start: 22, End: 29}}, source.Span{Start: 22, End: 29}},
 		{"identifier", &ast.Identifier{Source: source.Span{Start: 29, End: 31}}, source.Span{Start: 29, End: 31}},
 		{"variable declaration", &ast.VariableDecl{Source: source.Span{Start: 31, End: 35}}, source.Span{Start: 31, End: 35}},

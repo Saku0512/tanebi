@@ -78,3 +78,44 @@ func TestFormatShowsVariableStatements(t *testing.T) {
 		t.Fatalf("Format() =\n%s\nwant:\n%s", got, want)
 	}
 }
+
+func TestFormatShowsBooleanComparisonPrecedence(t *testing.T) {
+	expression := &ast.BinaryExpr{
+		Left: &ast.UnaryExpr{
+			Operator: token.Token{Literal: "!"},
+			Operand: &ast.BinaryExpr{
+				Left: &ast.BinaryExpr{
+					Left:     &ast.IntegerLiteral{Token: token.Token{Literal: "1"}},
+					Operator: token.Token{Literal: "+"},
+					Right:    &ast.IntegerLiteral{Token: token.Token{Literal: "2"}},
+				},
+				Operator: token.Token{Literal: "<"},
+				Right:    &ast.IntegerLiteral{Token: token.Token{Literal: "4"}},
+			},
+		},
+		Operator: token.Token{Literal: "=="},
+		Right:    &ast.BooleanLiteral{Token: token.Token{Literal: "false"}},
+	}
+	root := &ast.Program{Functions: []*ast.FunctionDecl{{
+		Name:       token.Token{Literal: "main"},
+		ReturnType: token.Token{Literal: "int"},
+		Body: &ast.BlockStmt{Statements: []ast.Stmt{&ast.VariableDecl{
+			Name: token.Token{Literal: "flag"}, Type: token.Token{Literal: "bool"}, Initializer: expression,
+		}}},
+	}}}
+	want := "Program\n" +
+		"└── Function main -> int\n" +
+		"    └── Block\n" +
+		"        └── Let flag: bool\n" +
+		"            └── Binary ==\n" +
+		"                ├── Unary !\n" +
+		"                │   └── Binary <\n" +
+		"                │       ├── Binary +\n" +
+		"                │       │   ├── Integer 1\n" +
+		"                │       │   └── Integer 2\n" +
+		"                │       └── Integer 4\n" +
+		"                └── Boolean false\n"
+	if got := ast.Format(root); got != want {
+		t.Fatalf("Format() =\n%s\nwant:\n%s", got, want)
+	}
+}

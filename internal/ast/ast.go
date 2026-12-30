@@ -80,6 +80,12 @@ type IntegerLiteral struct {
 	Source source.Span
 }
 
+// BooleanLiteral is a true or false value.
+type BooleanLiteral struct {
+	Token  token.Token
+	Source source.Span
+}
+
 // Identifier refers to a variable by name.
 type Identifier struct {
 	Token  token.Token
@@ -109,6 +115,7 @@ func (node *ReturnStmt) Span() source.Span     { return node.Source }
 func (node *VariableDecl) Span() source.Span   { return node.Source }
 func (node *Assignment) Span() source.Span     { return node.Source }
 func (node *IntegerLiteral) Span() source.Span { return node.Source }
+func (node *BooleanLiteral) Span() source.Span { return node.Source }
 func (node *Identifier) Span() source.Span     { return node.Source }
 func (node *UnaryExpr) Span() source.Span      { return node.Source }
 func (node *BinaryExpr) Span() source.Span     { return node.Source }
@@ -118,6 +125,7 @@ func (*VariableDecl) stmtNode() {}
 func (*Assignment) stmtNode()   {}
 
 func (*IntegerLiteral) exprNode() {}
+func (*BooleanLiteral) exprNode() {}
 func (*Identifier) exprNode()     {}
 func (*UnaryExpr) exprNode()      {}
 func (*BinaryExpr) exprNode()     {}

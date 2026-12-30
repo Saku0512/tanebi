@@ -2,17 +2,12 @@ package codegen
 
 import (
 	"fmt"
-	"math/big"
 	"strings"
 
 	"github.com/Saku0512/tanebi/internal/ast"
+	"github.com/Saku0512/tanebi/internal/semantic"
 	"github.com/Saku0512/tanebi/internal/source"
 	"github.com/Saku0512/tanebi/internal/token"
-)
-
-var (
-	maxInt32          = big.NewInt(2147483647)
-	minInt32Magnitude = big.NewInt(2147483648)
 )
 
 // Error reports a source-spanned LLVM generation failure.
@@ -23,16 +18,19 @@ type Error struct {
 
 func (err *Error) Error() string { return err.Message }
 
-// Generate lowers a Chapter 8 AST into a textual LLVM IR module.
-func Generate(program *ast.Program) (string, error) {
+// Generate lowers a semantically analyzed Chapter 9 AST into textual LLVM IR.
+func Generate(program *ast.Program, analysis *semantic.Result) (string, error) {
 	if program == nil || len(program.Functions) == 0 {
 		return "", &Error{Message: "program must contain at least one function"}
+	}
+	if analysis == nil {
+		return "", &Error{Message: "semantic analysis result is required"}
 	}
 
 	functions := make([]string, 0, len(program.Functions))
 	needsExit := false
 	for _, function := range program.Functions {
-		generator := functionGenerator{function: function}
+		generator := functionGenerator{function: function, analysis: analysis}
 		generated, err := generator.generate()
 		if err != nil {
 			return "", err
@@ -57,13 +55,13 @@ func Generate(program *ast.Program) (string, error) {
 
 type functionGenerator struct {
 	function  *ast.FunctionDecl
+	analysis  *semantic.Result
 	allocas   strings.Builder
 	body      strings.Builder
 	nextValue int
 	nextBlock int
 	nextSlot  int
-	slots     map[string]string
-	visible   map[string]string
+	slots     map[semantic.SymbolID]string
 
 	needsArithmeticError bool
 }
@@ -72,8 +70,7 @@ func (generator *functionGenerator) generate() (string, error) {
 	if generator.function == nil || generator.function.Body == nil {
 		return "", &Error{Message: "function must have a body"}
 	}
-	generator.slots = make(map[string]string)
-	generator.visible = make(map[string]string)
+	generator.slots = make(map[semantic.SymbolID]string)
 	if err := generator.preallocateVariables(); err != nil {
 		return "", err
 	}
@@ -89,19 +86,23 @@ func (generator *functionGenerator) generate() (string, error) {
 			if err != nil {
 				return "", err
 			}
-			slot := generator.slots[statement.Name.Literal]
-			fmt.Fprintf(&generator.body, "  store i32 %s, ptr %s\n", value, slot)
-			generator.visible[statement.Name.Literal] = slot
-		case *ast.Assignment:
-			slot, ok := generator.visible[statement.Name.Literal]
-			if !ok {
-				return "", undeclaredVariable(statement.Name)
+			symbol := generator.analysis.Declarations[statement]
+			if symbol == nil {
+				return "", &Error{Span: statement.Name.Span, Message: "missing resolved declaration symbol"}
 			}
+			slot := generator.slots[symbol.ID]
+			fmt.Fprintf(&generator.body, "  store %s %s, ptr %s\n", llvmType(symbol.Type), value, slot)
+		case *ast.Assignment:
+			symbol := generator.analysis.Assignments[statement]
+			if symbol == nil {
+				return "", &Error{Span: statement.Name.Span, Message: "missing resolved assignment symbol"}
+			}
+			slot := generator.slots[symbol.ID]
 			value, err := generator.generateExpression(statement.Value)
 			if err != nil {
 				return "", err
 			}
-			fmt.Fprintf(&generator.body, "  store i32 %s, ptr %s\n", value, slot)
+			fmt.Fprintf(&generator.body, "  store %s %s, ptr %s\n", llvmType(symbol.Type), value, slot)
 		case *ast.ReturnStmt:
 			value, err := generator.generateExpression(statement.Value)
 			if err != nil {
@@ -110,11 +111,11 @@ func (generator *functionGenerator) generate() (string, error) {
 			fmt.Fprintf(&generator.body, "  ret i32 %s\n", value)
 			returned = true
 		default:
-			return "", &Error{Span: statement.Span(), Message: fmt.Sprintf("unsupported Chapter 8 statement %T", statement)}
+			return "", &Error{Span: statement.Span(), Message: fmt.Sprintf("unsupported Chapter 9 statement %T", statement)}
 		}
 	}
 	if !returned {
-		return "", &Error{Span: generator.function.Body.Span(), Message: "Chapter 8 functions must end with a return statement"}
+		return "", &Error{Span: generator.function.Body.Span(), Message: "Chapter 9 functions must end with a return statement"}
 	}
 	if generator.needsArithmeticError {
 		generator.body.WriteString("arith.error:\n")
@@ -141,14 +142,14 @@ func (generator *functionGenerator) preallocateVariables() error {
 		if !ok {
 			continue
 		}
-		name := declaration.Name.Literal
-		if _, exists := generator.slots[name]; exists {
-			return &Error{Span: declaration.Name.Span, Message: fmt.Sprintf("duplicate variable %q", name)}
+		symbol := generator.analysis.Declarations[declaration]
+		if symbol == nil {
+			return &Error{Span: declaration.Name.Span, Message: "missing resolved declaration symbol"}
 		}
 		slot := fmt.Sprintf("%%var.%d", generator.nextSlot)
 		generator.nextSlot++
-		generator.slots[name] = slot
-		fmt.Fprintf(&generator.allocas, "  %s = alloca i32\n", slot)
+		generator.slots[symbol.ID] = slot
+		fmt.Fprintf(&generator.allocas, "  %s = alloca %s\n", slot, llvmType(symbol.Type))
 	}
 	return nil
 }
@@ -156,31 +157,46 @@ func (generator *functionGenerator) preallocateVariables() error {
 func (generator *functionGenerator) generateExpression(expression ast.Expr) (string, error) {
 	switch expression := expression.(type) {
 	case *ast.IntegerLiteral:
-		return generateInteger(expression)
-	case *ast.Identifier:
-		slot, ok := generator.visible[expression.Token.Literal]
-		if !ok {
-			return "", undeclaredVariable(expression.Token)
+		return expression.Token.Literal, nil
+	case *ast.BooleanLiteral:
+		if expression.Token.Kind == token.True {
+			return "1", nil
 		}
+		return "0", nil
+	case *ast.Identifier:
+		symbol := generator.analysis.Identifiers[expression]
+		if symbol == nil {
+			return "", &Error{Span: expression.Token.Span, Message: "missing resolved identifier symbol"}
+		}
+		slot := generator.slots[symbol.ID]
 		result := generator.valueName()
-		fmt.Fprintf(&generator.body, "  %s = load i32, ptr %s\n", result, slot)
+		fmt.Fprintf(&generator.body, "  %s = load %s, ptr %s\n", result, llvmType(symbol.Type), slot)
 		return result, nil
 	case *ast.UnaryExpr:
-		if expression.Operator.Kind != token.Minus {
-			return "", &Error{Span: expression.Operator.Span, Message: fmt.Sprintf("unsupported unary operator %q", expression.Operator.Literal)}
-		}
-		if literal, ok := expression.Operand.(*ast.IntegerLiteral); ok && !expression.OperandParenthesized {
-			if value, valid := decimalInteger(literal.Token.Literal); valid && value.Cmp(minInt32Magnitude) == 0 {
-				return "-2147483648", nil
+		if expression.Operator.Kind == token.Minus {
+			if literal, ok := expression.Operand.(*ast.IntegerLiteral); ok && !expression.OperandParenthesized {
+				if literal.Token.Literal == "2147483648" {
+					return "-2147483648", nil
+				}
 			}
+			operand, err := generator.generateExpression(expression.Operand)
+			if err != nil {
+				return "", err
+			}
+			result := generator.valueName()
+			fmt.Fprintf(&generator.body, "  %s = sub i32 0, %s\n", result, operand)
+			return result, nil
 		}
-		operand, err := generator.generateExpression(expression.Operand)
-		if err != nil {
-			return "", err
+		if expression.Operator.Kind == token.Bang {
+			operand, err := generator.generateExpression(expression.Operand)
+			if err != nil {
+				return "", err
+			}
+			result := generator.valueName()
+			fmt.Fprintf(&generator.body, "  %s = xor i1 %s, true\n", result, operand)
+			return result, nil
 		}
-		result := generator.valueName()
-		fmt.Fprintf(&generator.body, "  %s = sub i32 0, %s\n", result, operand)
-		return result, nil
+		return "", &Error{Span: expression.Operator.Span, Message: fmt.Sprintf("unsupported unary operator %q", expression.Operator.Literal)}
 	case *ast.BinaryExpr:
 		left, err := generator.generateExpression(expression.Left)
 		if err != nil {
@@ -202,6 +218,19 @@ func (generator *functionGenerator) generateExpression(expression ast.Expr) (str
 			return generator.generateDivision("sdiv", left, right), nil
 		case token.Percent:
 			return generator.generateDivision("srem", left, right), nil
+		case token.Less, token.LessEqual, token.Greater, token.GreaterEqual:
+			predicates := map[token.Kind]string{token.Less: "slt", token.LessEqual: "sle", token.Greater: "sgt", token.GreaterEqual: "sge"}
+			result := generator.valueName()
+			fmt.Fprintf(&generator.body, "  %s = icmp %s i32 %s, %s\n", result, predicates[expression.Operator.Kind], left, right)
+			return result, nil
+		case token.Equal, token.NotEqual:
+			predicate := "eq"
+			if expression.Operator.Kind == token.NotEqual {
+				predicate = "ne"
+			}
+			result := generator.valueName()
+			fmt.Fprintf(&generator.body, "  %s = icmp %s %s %s, %s\n", result, predicate, llvmType(generator.analysis.ExpressionTypes[expression.Left]), left, right)
+			return result, nil
 		default:
 			return "", &Error{Span: expression.Operator.Span, Message: fmt.Sprintf("unsupported binary operator %q", expression.Operator.Literal)}
 		}
@@ -214,10 +243,6 @@ func (generator *functionGenerator) generateExpression(expression ast.Expr) (str
 		}
 		return "", &Error{Span: expression.Span(), Message: fmt.Sprintf("unsupported expression %T", expression)}
 	}
-}
-
-func undeclaredVariable(identifier token.Token) *Error {
-	return &Error{Span: identifier.Span, Message: fmt.Sprintf("undeclared variable %q", identifier.Literal)}
 }
 
 func (generator *functionGenerator) generateDivision(instruction string, left string, right string) string {
@@ -244,20 +269,11 @@ func (generator *functionGenerator) generateDivision(instruction string, left st
 	return result
 }
 
-func generateInteger(literal *ast.IntegerLiteral) (string, error) {
-	value, valid := decimalInteger(literal.Token.Literal)
-	if !valid {
-		return "", &Error{Span: literal.Token.Span, Message: fmt.Sprintf("integer literal %q is not a valid 32-bit decimal value", literal.Token.Literal)}
+func llvmType(value semantic.Type) string {
+	if value == semantic.Bool {
+		return "i1"
 	}
-	if value.Cmp(maxInt32) > 0 {
-		return "", &Error{Span: literal.Token.Span, Message: fmt.Sprintf("integer literal %q is outside the supported 32-bit range", literal.Token.Literal)}
-	}
-	return literal.Token.Literal, nil
-}
-
-func decimalInteger(literal string) (*big.Int, bool) {
-	value, ok := new(big.Int).SetString(literal, 10)
-	return value, ok && value.Sign() >= 0
+	return "i32"
 }
 
 func (generator *functionGenerator) valueName() string {

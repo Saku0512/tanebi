@@ -50,6 +50,8 @@ func formatNode(node Node) formattedNode {
 		return formattedNode{label: "Assign " + node.Name.Literal, children: []formattedNode{formatNode(node.Value)}}
 	case *IntegerLiteral:
 		return formattedNode{label: "Integer " + node.Token.Literal}
+	case *BooleanLiteral:
+		return formattedNode{label: "Boolean " + node.Token.Literal}
 	case *Identifier:
 		return formattedNode{label: "Identifier " + node.Token.Literal}
 	case *UnaryExpr:

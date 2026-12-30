@@ -11,6 +11,7 @@ import (
 	"github.com/Saku0512/tanebi/internal/codegen"
 	"github.com/Saku0512/tanebi/internal/lexer"
 	"github.com/Saku0512/tanebi/internal/parser"
+	"github.com/Saku0512/tanebi/internal/semantic"
 	"github.com/Saku0512/tanebi/internal/source"
 	"github.com/Saku0512/tanebi/internal/toolchain"
 )
@@ -128,18 +129,18 @@ func TestGenerateIntegerLiteralBoundaries(t *testing.T) {
 			if err == nil {
 				t.Fatalf("Generate() error = nil, want range error; IR:\n%s", ir)
 			}
-			var generateError *codegen.Error
-			if !errors.As(err, &generateError) {
-				t.Fatalf("error type = %T, want *codegen.Error", err)
+			var semanticError *semantic.Error
+			if !errors.As(err, &semanticError) {
+				t.Fatalf("error type = %T, want *semantic.Error", err)
 			}
 			input := "fn main(): int { return " + test.expression + "; }"
 			offset := strings.Index(input, test.literal)
 			wantSpan := source.Span{Start: offset, End: offset + len(test.literal)}
-			if generateError.Span != wantSpan {
-				t.Fatalf("error span = %+v, want %+v", generateError.Span, wantSpan)
+			if semanticError.Span != wantSpan {
+				t.Fatalf("error span = %+v, want %+v", semanticError.Span, wantSpan)
 			}
-			if !strings.Contains(generateError.Message, "32-bit") {
-				t.Fatalf("error message = %q, want 32-bit cause", generateError.Message)
+			if !strings.Contains(semanticError.Message, "32-bit") {
+				t.Fatalf("error message = %q, want 32-bit cause", semanticError.Message)
 			}
 		})
 	}
@@ -205,6 +206,38 @@ func TestGenerateVariableInitializerWithDivisionCompiles(t *testing.T) {
 	}
 }
 
+func TestGenerateBooleanStorageAndOperators(t *testing.T) {
+	ir, err := generateSource(t, `fn main(): int {
+    let flag: bool = 1 < 2;
+    flag = !flag;
+    let same: bool = flag == false;
+    let numbersMatch: bool = 10 == 10;
+    return 0;
+}`)
+	if err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+	for _, want := range []string{
+		"%var.0 = alloca i1",
+		"%var.1 = alloca i1",
+		"%var.2 = alloca i1",
+		"icmp slt i32 1, 2",
+		"store i1 %v0, ptr %var.0",
+		"load i1, ptr %var.0",
+		"xor i1 %v1, true",
+		"icmp eq i1 %v3, 0",
+		"icmp eq i32 10, 10",
+	} {
+		if !strings.Contains(ir, want) {
+			t.Fatalf("generated IR lacks %q:\n%s", want, ir)
+		}
+	}
+	outputPath := filepath.Join(t.TempDir(), "typed-variables")
+	if err := toolchain.NewClang("clang").Compile(context.Background(), ir, outputPath); err != nil {
+		t.Fatalf("Compile() error = %v\nIR:\n%s", err, ir)
+	}
+}
+
 func TestGenerateRejectsInvalidVariableResolution(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -244,12 +277,12 @@ func TestGenerateRejectsInvalidVariableResolution(t *testing.T) {
 			if err == nil {
 				t.Fatal("Generate() error = nil, want name resolution error")
 			}
-			var generateError *codegen.Error
-			if !errors.As(err, &generateError) {
-				t.Fatalf("error type = %T, want *codegen.Error", err)
+			var semanticError *semantic.Error
+			if !errors.As(err, &semanticError) {
+				t.Fatalf("error type = %T, want *semantic.Error", err)
 			}
-			if generateError.Message != test.wantMessage {
-				t.Fatalf("message = %q, want %q", generateError.Message, test.wantMessage)
+			if semanticError.Message != test.wantMessage {
+				t.Fatalf("message = %q, want %q", semanticError.Message, test.wantMessage)
 			}
 			markedOffset := strings.Index(test.source, test.marked)
 			if markedOffset < 0 {
@@ -265,8 +298,8 @@ func TestGenerateRejectsInvalidVariableResolution(t *testing.T) {
 			if test.name == "undeclared reference" {
 				wantSpan.End = markedOffset + len("missing")
 			}
-			if generateError.Span != wantSpan {
-				t.Fatalf("span = %+v, want %+v", generateError.Span, wantSpan)
+			if semanticError.Span != wantSpan {
+				t.Fatalf("span = %+v, want %+v", semanticError.Span, wantSpan)
 			}
 		})
 	}
@@ -288,5 +321,9 @@ func generateSource(t *testing.T, text string) (string, error) {
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
-	return codegen.Generate(program)
+	analysis, err := semantic.Analyze(program)
+	if err != nil {
+		return "", err
+	}
+	return codegen.Generate(program, analysis)
 }

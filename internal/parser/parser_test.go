@@ -190,11 +190,10 @@ func TestParseRejectsMalformedExpression(t *testing.T) {
 		offender    string
 		wantMessage string
 	}{
-		{name: "operator without right operand", expression: "1 +;", offender: ";", wantMessage: "integer"},
-		{name: "empty parentheses", expression: "();", offender: ")", wantMessage: "integer"},
+		{name: "operator without right operand", expression: "1 +;", offender: ";", wantMessage: "literal"},
+		{name: "empty parentheses", expression: "();", offender: ")", wantMessage: "literal"},
 		{name: "missing right parenthesis", expression: "(1 + 2;", offender: ";", wantMessage: ")"},
-		{name: "unsupported bang", expression: "!1;", offender: "!", wantMessage: "integer"},
-		{name: "comparison belongs to later chapter", expression: "1 < 2;", offender: "<", wantMessage: ";"},
+		{name: "equality without right operand", expression: "1 ==;", offender: ";", wantMessage: "literal"},
 	}
 
 	for _, test := range tests {
@@ -267,6 +266,35 @@ func TestParseVariableDeclarationAssignmentAndReference(t *testing.T) {
 	}
 }
 
+func TestParseBooleanComparisonAndEqualityPrecedence(t *testing.T) {
+	input := []byte("fn main(): int { let flag: bool = !(1 + 2 < 4) == false; return 0; }")
+	program := parseSource(t, input)
+	declaration := program.Functions[0].Body.Statements[0].(*ast.VariableDecl)
+	if declaration.Type.Kind != token.BoolType {
+		t.Fatalf("declaration type = %s, want BoolType", declaration.Type.Kind)
+	}
+	equality, ok := declaration.Initializer.(*ast.BinaryExpr)
+	if !ok || equality.Operator.Kind != token.Equal {
+		t.Fatalf("initializer = %#v, want equality", declaration.Initializer)
+	}
+	logicalNot, ok := equality.Left.(*ast.UnaryExpr)
+	if !ok || logicalNot.Operator.Kind != token.Bang {
+		t.Fatalf("equality left = %#v, want logical not", equality.Left)
+	}
+	comparison, ok := logicalNot.Operand.(*ast.BinaryExpr)
+	if !ok || comparison.Operator.Kind != token.Less {
+		t.Fatalf("logical-not operand = %#v, want comparison", logicalNot.Operand)
+	}
+	addition, ok := comparison.Left.(*ast.BinaryExpr)
+	if !ok || addition.Operator.Kind != token.Plus {
+		t.Fatalf("comparison left = %#v, want addition", comparison.Left)
+	}
+	boolean, ok := equality.Right.(*ast.BooleanLiteral)
+	if !ok || boolean.Token.Kind != token.False {
+		t.Fatalf("equality right = %#v, want false literal", equality.Right)
+	}
+}
+
 func TestParseRejectsMalformedVariableStatement(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -274,10 +302,12 @@ func TestParseRejectsMalformedVariableStatement(t *testing.T) {
 		wantMessage string
 	}{
 		{name: "missing name", statement: "let : int = 1;", wantMessage: "identifier"},
-		{name: "missing int type", statement: "let x: bool = 1;", wantMessage: "int"},
+		{name: "missing variable type", statement: "let x: = 1;", wantMessage: "int or bool"},
 		{name: "missing assign", statement: "let x: int 1;", wantMessage: "="},
 		{name: "missing semicolon", statement: "let x: int = 1", wantMessage: ";"},
 		{name: "identifier statement is not assignment", statement: "x + 1;", wantMessage: "="},
+		{name: "void variable type", statement: "let x: void = 1;", wantMessage: "int or bool"},
+		{name: "missing logical operand", statement: "let x: bool = !;", wantMessage: "expression"},
 	}
 
 	for _, test := range tests {

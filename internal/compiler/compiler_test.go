@@ -47,3 +47,18 @@ func TestCompileStopsBeforeClangOnFrontendFailure(t *testing.T) {
 		t.Fatalf("Compile() reached Clang after frontend failure: %v", err)
 	}
 }
+
+func TestCompileStopsBeforeCodegenAndClangOnSemanticFailure(t *testing.T) {
+	compiler := compiler.New("clang-must-not-run")
+	input := []byte("fn main(): int {\n    let x: int = true;\n    return x;\n}\n")
+	err := compiler.Compile(context.Background(), "typed.tbi", input, filepath.Join(t.TempDir(), "program"))
+	if err == nil {
+		t.Fatal("Compile() error = nil, want semantic error")
+	}
+	if !strings.Contains(err.Error(), "typed.tbi:2:18: initializer type mismatch: expected int, got bool") {
+		t.Fatalf("Compile() error = %q, want positioned type diagnostic", err)
+	}
+	if strings.Contains(err.Error(), "clang-must-not-run") {
+		t.Fatalf("Compile() reached Clang after semantic failure: %v", err)
+	}
+}

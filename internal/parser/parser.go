@@ -22,7 +22,7 @@ func (err *Error) Error() string {
 	return fmt.Sprintf("%s:%d:%d: %s", err.Filename, err.Position.Line, err.Position.Column, err.Message)
 }
 
-// Parse converts a complete lexer token stream into the Chapter 8 AST subset.
+// Parse converts a complete lexer token stream into the Chapter 9 AST subset.
 func Parse(filename string, input []byte, tokens []token.Token) (*ast.Program, error) {
 	if len(tokens) == 0 || tokens[len(tokens)-1].Kind != token.EOF {
 		span := source.Span{Start: len(input), End: len(input)}
@@ -166,10 +166,11 @@ func (parser *parser) parseVariableDeclaration() (*ast.VariableDecl, error) {
 	if err != nil {
 		return nil, err
 	}
-	typeToken, err := parser.expect(token.IntType, "int variable type")
-	if err != nil {
-		return nil, err
+	typeToken := parser.current()
+	if typeToken.Kind != token.IntType && typeToken.Kind != token.BoolType {
+		return nil, parser.unexpected("int or bool variable type")
 	}
+	parser.advance()
 	assign, err := parser.expect(token.Assign, "=")
 	if err != nil {
 		return nil, err
@@ -242,7 +243,39 @@ func (parser *parser) parseReturnStatement() (*ast.ReturnStmt, error) {
 }
 
 func (parser *parser) parseExpression() (ast.Expr, error) {
-	return parser.parseAdditive()
+	return parser.parseEquality()
+}
+
+func (parser *parser) parseEquality() (ast.Expr, error) {
+	left, err := parser.parseComparison()
+	if err != nil {
+		return nil, err
+	}
+	for parser.current().Kind == token.Equal || parser.current().Kind == token.NotEqual {
+		operator := parser.advance()
+		right, err := parser.parseComparison()
+		if err != nil {
+			return nil, err
+		}
+		left = &ast.BinaryExpr{Left: left, Operator: operator, Right: right, Source: source.Span{Start: left.Span().Start, End: right.Span().End}}
+	}
+	return left, nil
+}
+
+func (parser *parser) parseComparison() (ast.Expr, error) {
+	left, err := parser.parseAdditive()
+	if err != nil {
+		return nil, err
+	}
+	for isComparison(parser.current().Kind) {
+		operator := parser.advance()
+		right, err := parser.parseAdditive()
+		if err != nil {
+			return nil, err
+		}
+		left = &ast.BinaryExpr{Left: left, Operator: operator, Right: right, Source: source.Span{Start: left.Span().Start, End: right.Span().End}}
+	}
+	return left, nil
 }
 
 func (parser *parser) parseAdditive() (ast.Expr, error) {
@@ -290,7 +323,7 @@ func (parser *parser) parseMultiplicative() (ast.Expr, error) {
 }
 
 func (parser *parser) parseUnary() (ast.Expr, error) {
-	if parser.current().Kind == token.Minus {
+	if parser.current().Kind == token.Minus || parser.current().Kind == token.Bang {
 		operator := parser.advance()
 		operandParenthesized := parser.current().Kind == token.LeftParen
 		operand, err := parser.parseUnary()
@@ -316,6 +349,10 @@ func (parser *parser) parsePrimary() (ast.Expr, error) {
 		literal := parser.advance()
 		return &ast.IntegerLiteral{Token: literal, Source: literal.Span}, nil
 	}
+	if parser.current().Kind == token.True || parser.current().Kind == token.False {
+		literal := parser.advance()
+		return &ast.BooleanLiteral{Token: literal, Source: literal.Span}, nil
+	}
 	if parser.current().Kind == token.LeftParen {
 		parser.advance()
 		expression, err := parser.parseExpression()
@@ -327,7 +364,11 @@ func (parser *parser) parsePrimary() (ast.Expr, error) {
 		}
 		return expression, nil
 	}
-	return nil, parser.unexpected("identifier, integer expression, or (")
+	return nil, parser.unexpected("identifier, literal expression, or (")
+}
+
+func isComparison(kind token.Kind) bool {
+	return kind == token.Less || kind == token.LessEqual || kind == token.Greater || kind == token.GreaterEqual
 }
 
 func (parser *parser) current() token.Token {

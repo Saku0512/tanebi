@@ -9,6 +9,7 @@ import (
 	"github.com/Saku0512/tanebi/internal/codegen"
 	"github.com/Saku0512/tanebi/internal/lexer"
 	"github.com/Saku0512/tanebi/internal/parser"
+	"github.com/Saku0512/tanebi/internal/semantic"
 	"github.com/Saku0512/tanebi/internal/source"
 	"github.com/Saku0512/tanebi/internal/toolchain"
 )
@@ -33,7 +34,15 @@ func GenerateIR(filename string, input []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	ir, err := codegen.Generate(program)
+	analysis, err := semantic.Analyze(program)
+	if err != nil {
+		var semanticError *semantic.Error
+		if !errors.As(err, &semanticError) {
+			return "", fmt.Errorf("analyze program: %w", err)
+		}
+		return "", positionedError(filename, input, semanticError.Span, err)
+	}
+	ir, err := codegen.Generate(program, analysis)
 	if err == nil {
 		return ir, nil
 	}
@@ -42,11 +51,15 @@ func GenerateIR(filename string, input []byte) (string, error) {
 	if !errors.As(err, &generateError) {
 		return "", fmt.Errorf("generate LLVM IR: %w", err)
 	}
-	position, positionErr := source.PositionAt(input, generateError.Span.Start)
+	return "", positionedError(filename, input, generateError.Span, err)
+}
+
+func positionedError(filename string, input []byte, span source.Span, err error) error {
+	position, positionErr := source.PositionAt(input, span.Start)
 	if positionErr != nil {
-		return "", fmt.Errorf("generate LLVM IR: %w", err)
+		return fmt.Errorf("position diagnostic: %w", err)
 	}
-	return "", fmt.Errorf("%s:%d:%d: %w", filename, position.Line, position.Column, err)
+	return fmt.Errorf("%s:%d:%d: %w", filename, position.Line, position.Column, err)
 }
 
 // Compile generates LLVM IR and atomically builds outputPath.
