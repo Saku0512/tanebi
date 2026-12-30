@@ -1,0 +1,76 @@
+package ast
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Format returns a deterministic tree representation of node.
+func Format(node Node) string {
+	root := formatNode(node)
+	var result strings.Builder
+	result.WriteString(root.label)
+	result.WriteByte('\n')
+	writeChildren(&result, root.children, "")
+	return result.String()
+}
+
+type formattedNode struct {
+	label    string
+	children []formattedNode
+}
+
+func formatNode(node Node) formattedNode {
+	switch node := node.(type) {
+	case *Program:
+		children := make([]formattedNode, 0, len(node.Functions))
+		for _, function := range node.Functions {
+			children = append(children, formatNode(function))
+		}
+		return formattedNode{label: "Program", children: children}
+	case *FunctionDecl:
+		return formattedNode{
+			label:    fmt.Sprintf("Function %s -> %s", node.Name.Literal, node.ReturnType.Literal),
+			children: []formattedNode{formatNode(node.Body)},
+		}
+	case *BlockStmt:
+		children := make([]formattedNode, 0, len(node.Statements))
+		for _, statement := range node.Statements {
+			children = append(children, formatNode(statement))
+		}
+		return formattedNode{label: "Block", children: children}
+	case *ReturnStmt:
+		return formattedNode{label: "Return", children: []formattedNode{formatNode(node.Value)}}
+	case *IntegerLiteral:
+		return formattedNode{label: "Integer " + node.Token.Literal}
+	case *UnaryExpr:
+		return formattedNode{label: "Unary " + node.Operator.Literal, children: []formattedNode{formatNode(node.Operand)}}
+	case *BinaryExpr:
+		return formattedNode{
+			label:    "Binary " + node.Operator.Literal,
+			children: []formattedNode{formatNode(node.Left), formatNode(node.Right)},
+		}
+	case nil:
+		return formattedNode{label: "<nil>"}
+	default:
+		return formattedNode{label: fmt.Sprintf("%T", node)}
+	}
+}
+
+func writeChildren(result *strings.Builder, children []formattedNode, prefix string) {
+	for index, child := range children {
+		last := index == len(children)-1
+		connector := "├── "
+		continuation := "│   "
+		if last {
+			connector = "└── "
+			continuation = "    "
+		}
+
+		result.WriteString(prefix)
+		result.WriteString(connector)
+		result.WriteString(child.label)
+		result.WriteByte('\n')
+		writeChildren(result, child.children, prefix+continuation)
+	}
+}

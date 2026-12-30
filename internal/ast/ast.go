@@ -1,0 +1,89 @@
+// Package ast defines Tanebi's syntax-only abstract syntax tree.
+package ast
+
+import (
+	"github.com/Saku0512/tanebi/internal/source"
+	"github.com/Saku0512/tanebi/internal/token"
+)
+
+// Node is any source-spanned AST node.
+type Node interface {
+	Span() source.Span
+}
+
+// Expr is an expression node.
+type Expr interface {
+	Node
+	exprNode()
+}
+
+// Stmt is a statement node.
+type Stmt interface {
+	Node
+	stmtNode()
+}
+
+// Program is a complete Tanebi compilation unit.
+type Program struct {
+	Functions []*FunctionDecl
+	Source    source.Span
+}
+
+// FunctionDecl is a top-level function definition.
+type FunctionDecl struct {
+	Fn         token.Token
+	Name       token.Token
+	ReturnType token.Token
+	Body       *BlockStmt
+	Source     source.Span
+}
+
+// BlockStmt is a braced sequence of statements.
+// It is not a Stmt because Tanebi has no standalone block statement.
+type BlockStmt struct {
+	Statements []Stmt
+	Source     source.Span
+}
+
+// ReturnStmt returns a value from the current function.
+type ReturnStmt struct {
+	Keyword   token.Token
+	Value     Expr
+	Semicolon token.Token
+	Source    source.Span
+}
+
+// IntegerLiteral is an unvalidated decimal integer spelling.
+type IntegerLiteral struct {
+	Token  token.Token
+	Source source.Span
+}
+
+// UnaryExpr applies one prefix operator to an operand.
+type UnaryExpr struct {
+	Operator token.Token
+	Operand  Expr
+	Source   source.Span
+}
+
+// BinaryExpr applies one infix operator to two operands.
+type BinaryExpr struct {
+	Left     Expr
+	Operator token.Token
+	Right    Expr
+	Source   source.Span
+}
+
+func (node *Program) Span() source.Span        { return node.Source }
+func (node *FunctionDecl) Span() source.Span   { return node.Source }
+func (node *BlockStmt) Span() source.Span      { return node.Source }
+func (node *ReturnStmt) Span() source.Span     { return node.Source }
+func (node *IntegerLiteral) Span() source.Span { return node.Source }
+func (node *UnaryExpr) Span() source.Span      { return node.Source }
+func (node *BinaryExpr) Span() source.Span     { return node.Source }
+
+func (*ReturnStmt) stmtNode() {}
+
+func (*IntegerLiteral) exprNode() {}
+func (*UnaryExpr) exprNode()      {}
+func (*BinaryExpr) exprNode()     {}

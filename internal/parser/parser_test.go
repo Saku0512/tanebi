@@ -1,0 +1,278 @@
+package parser_test
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/Saku0512/tanebi/internal/ast"
+	"github.com/Saku0512/tanebi/internal/lexer"
+	"github.com/Saku0512/tanebi/internal/parser"
+	"github.com/Saku0512/tanebi/internal/source"
+	"github.com/Saku0512/tanebi/internal/token"
+)
+
+func TestParseFunctionBlockAndReturn(t *testing.T) {
+	input := []byte("fn main(): int { return 42; }")
+	program := parseSource(t, input)
+
+	if program.Span() != (source.Span{Start: 0, End: 29}) {
+		t.Fatalf("program span = %+v", program.Span())
+	}
+	if len(program.Functions) != 1 {
+		t.Fatalf("function count = %d, want 1", len(program.Functions))
+	}
+	function := program.Functions[0]
+	if function.Name.Kind != token.Identifier || function.Name.Literal != "main" {
+		t.Fatalf("function name = %+v", function.Name)
+	}
+	if function.ReturnType.Kind != token.IntType || function.ReturnType.Literal != "int" {
+		t.Fatalf("return type = %+v", function.ReturnType)
+	}
+	if function.Span() != (source.Span{Start: 0, End: 29}) {
+		t.Fatalf("function span = %+v", function.Span())
+	}
+	if function.Body.Span() != (source.Span{Start: 15, End: 29}) {
+		t.Fatalf("body span = %+v", function.Body.Span())
+	}
+	if len(function.Body.Statements) != 1 {
+		t.Fatalf("statement count = %d, want 1", len(function.Body.Statements))
+	}
+	returnStatement, ok := function.Body.Statements[0].(*ast.ReturnStmt)
+	if !ok {
+		t.Fatalf("statement type = %T, want *ast.ReturnStmt", function.Body.Statements[0])
+	}
+	if returnStatement.Span() != (source.Span{Start: 17, End: 27}) {
+		t.Fatalf("return span = %+v", returnStatement.Span())
+	}
+	integer, ok := returnStatement.Value.(*ast.IntegerLiteral)
+	if !ok {
+		t.Fatalf("return value type = %T, want *ast.IntegerLiteral", returnStatement.Value)
+	}
+	if integer.Token.Literal != "42" || integer.Span() != (source.Span{Start: 24, End: 26}) {
+		t.Fatalf("integer = %+v", integer)
+	}
+}
+
+func TestParseMultipleFunctions(t *testing.T) {
+	program := parseSource(t, []byte("fn first(): int { return 1; } fn second(): int { return 2; }"))
+	if len(program.Functions) != 2 {
+		t.Fatalf("function count = %d, want 2", len(program.Functions))
+	}
+	if got := program.Functions[0].Name.Literal; got != "first" {
+		t.Fatalf("first function = %q", got)
+	}
+	if got := program.Functions[1].Name.Literal; got != "second" {
+		t.Fatalf("second function = %q", got)
+	}
+}
+
+func TestParseRejectsMalformedStructure(t *testing.T) {
+	tests := []struct {
+		name        string
+		input       string
+		mutate      func([]token.Token) []token.Token
+		wantLine    int
+		wantColumn  int
+		wantMessage string
+	}{
+		{name: "empty token input", mutate: func([]token.Token) []token.Token { return nil }, wantLine: 1, wantColumn: 1, wantMessage: "EOF"},
+		{name: "stream without EOF", input: "fn main(): int { return 0; }", mutate: dropEOF, wantLine: 1, wantColumn: 29, wantMessage: "EOF"},
+		{name: "duplicate EOF", input: "fn main(): int { return 0; }", mutate: duplicateEOF, wantLine: 1, wantColumn: 29, wantMessage: "EOF"},
+		{name: "empty source", input: "", wantLine: 1, wantColumn: 1, wantMessage: "fn"},
+		{name: "missing function name", input: "fn (): int { return 0; }", wantLine: 1, wantColumn: 4, wantMessage: "identifier"},
+		{name: "non-empty parameters", input: "fn main(x): int { return 0; }", wantLine: 1, wantColumn: 9, wantMessage: ")"},
+		{name: "non-int return type", input: "fn main(): bool { return 0; }", wantLine: 1, wantColumn: 12, wantMessage: "int"},
+		{name: "unsupported statement", input: "fn main(): int { let x: int = 0; }", wantLine: 1, wantColumn: 18, wantMessage: "return"},
+		{name: "missing semicolon", input: "fn main(): int { return 0 }", wantLine: 1, wantColumn: 27, wantMessage: ";"},
+		{name: "missing closing brace", input: "fn main(): int { return 0;", wantLine: 1, wantColumn: 27, wantMessage: "}"},
+		{name: "extra non-function input", input: "fn main(): int { return 0; } 42", wantLine: 1, wantColumn: 30, wantMessage: "fn"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			input := []byte(test.input)
+			tokens, err := lexer.Lex("broken.tbi", input)
+			if err != nil {
+				t.Fatalf("Lex() error = %v", err)
+			}
+			if test.mutate != nil {
+				tokens = test.mutate(tokens)
+			}
+
+			program, err := parser.Parse("broken.tbi", input, tokens)
+			if err == nil {
+				t.Fatalf("Parse() = %+v, nil; want error", program)
+			}
+			if program != nil {
+				t.Fatalf("Parse() program = %+v, want nil", program)
+			}
+			var parseError *parser.Error
+			if !errors.As(err, &parseError) {
+				t.Fatalf("error type = %T, want *parser.Error", err)
+			}
+			if parseError.Filename != "broken.tbi" {
+				t.Fatalf("filename = %q", parseError.Filename)
+			}
+			if parseError.Position.Line != test.wantLine || parseError.Position.Column != test.wantColumn {
+				t.Fatalf("position = %d:%d, want %d:%d (span %+v)", parseError.Position.Line, parseError.Position.Column, test.wantLine, test.wantColumn, parseError.Span)
+			}
+			if !strings.Contains(parseError.Message, test.wantMessage) {
+				t.Fatalf("message = %q, want substring %q", parseError.Message, test.wantMessage)
+			}
+		})
+	}
+}
+
+func TestParseArithmeticPrecedence(t *testing.T) {
+	root := requireBinary(t, returnValue(t, "10 + 20 * 3"), token.Plus)
+	requireInteger(t, root.Left, "10")
+	multiply := requireBinary(t, root.Right, token.Star)
+	requireInteger(t, multiply.Left, "20")
+	requireInteger(t, multiply.Right, "3")
+}
+
+func TestParseLeftAssociativeSubtraction(t *testing.T) {
+	root := requireBinary(t, returnValue(t, "20 - 5 - 3"), token.Minus)
+	left := requireBinary(t, root.Left, token.Minus)
+	requireInteger(t, left.Left, "20")
+	requireInteger(t, left.Right, "5")
+	requireInteger(t, root.Right, "3")
+}
+
+func TestParseParenthesesOverridePrecedence(t *testing.T) {
+	root := requireBinary(t, returnValue(t, "(10 + 20) * 3"), token.Star)
+	addition := requireBinary(t, root.Left, token.Plus)
+	requireInteger(t, addition.Left, "10")
+	requireInteger(t, addition.Right, "20")
+	requireInteger(t, root.Right, "3")
+}
+
+func TestParseUnaryMinusIsRightAssociative(t *testing.T) {
+	outer, ok := returnValue(t, "--1").(*ast.UnaryExpr)
+	if !ok || outer.Operator.Kind != token.Minus {
+		t.Fatalf("outer expression = %#v, want unary minus", outer)
+	}
+	inner, ok := outer.Operand.(*ast.UnaryExpr)
+	if !ok || inner.Operator.Kind != token.Minus {
+		t.Fatalf("inner expression = %#v, want unary minus", outer.Operand)
+	}
+	requireInteger(t, inner.Operand, "1")
+}
+
+func TestParseRejectsMalformedExpression(t *testing.T) {
+	tests := []struct {
+		name        string
+		expression  string
+		offender    string
+		wantMessage string
+	}{
+		{name: "operator without right operand", expression: "1 +;", offender: ";", wantMessage: "integer"},
+		{name: "empty parentheses", expression: "();", offender: ")", wantMessage: "integer"},
+		{name: "missing right parenthesis", expression: "(1 + 2;", offender: ";", wantMessage: ")"},
+		{name: "unsupported bang", expression: "!1;", offender: "!", wantMessage: "integer"},
+		{name: "comparison belongs to later chapter", expression: "1 < 2;", offender: "<", wantMessage: ";"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			input := []byte("fn main(): int { return " + test.expression + " }")
+			tokens, err := lexer.Lex("expression.tbi", input)
+			if err != nil {
+				t.Fatalf("Lex() error = %v", err)
+			}
+			program, err := parser.Parse("expression.tbi", input, tokens)
+			if err == nil {
+				t.Fatalf("Parse() = %+v, nil; want error", program)
+			}
+			var parseError *parser.Error
+			if !errors.As(err, &parseError) {
+				t.Fatalf("error type = %T, want *parser.Error", err)
+			}
+			offset := strings.LastIndex(string(input), test.offender)
+			if parseError.Span.Start != offset || parseError.Position.Line != 1 || parseError.Position.Column != offset+1 {
+				t.Fatalf("error span/position = %+v %d:%d, want offset %d at 1:%d", parseError.Span, parseError.Position.Line, parseError.Position.Column, offset, offset+1)
+			}
+			if !strings.Contains(parseError.Message, test.wantMessage) {
+				t.Fatalf("message = %q, want substring %q", parseError.Message, test.wantMessage)
+			}
+		})
+	}
+}
+
+func FuzzParseTerminates(f *testing.F) {
+	seeds := [][]byte{
+		{},
+		[]byte("fn main(): int { return 1 + 2; }"),
+		[]byte("fn main(): int { return 1 - 2; }"),
+		[]byte("fn main(): int { return 1 * 2; }"),
+		[]byte("fn main(): int { return 1 / 2; }"),
+		[]byte("fn main(): int { return 1 % 2; }"),
+		[]byte("fn main(): int { return -1; }"),
+		[]byte("fn main(): int { return (((1))); }"),
+		[]byte("fn main(): int { return (1 + 2; }"),
+		[]byte("fn one(): int { return 1; } fn two(): int { return 2; }"),
+		{0xff},
+	}
+	for _, seed := range seeds {
+		f.Add(seed)
+	}
+
+	f.Fuzz(func(t *testing.T, input []byte) {
+		tokens, err := lexer.Lex("fuzz.tbi", input)
+		if err != nil {
+			return
+		}
+		_, _ = parser.Parse("fuzz.tbi", input, tokens)
+	})
+}
+
+func parseSource(t *testing.T, input []byte) *ast.Program {
+	t.Helper()
+	tokens, err := lexer.Lex("test.tbi", input)
+	if err != nil {
+		t.Fatalf("Lex() error = %v", err)
+	}
+	program, err := parser.Parse("test.tbi", input, tokens)
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	return program
+}
+
+func dropEOF(tokens []token.Token) []token.Token {
+	return tokens[:len(tokens)-1]
+}
+
+func duplicateEOF(tokens []token.Token) []token.Token {
+	return append(tokens, tokens[len(tokens)-1])
+}
+
+func returnValue(t *testing.T, expression string) ast.Expr {
+	t.Helper()
+	program := parseSource(t, []byte("fn main(): int { return "+expression+"; }"))
+	return program.Functions[0].Body.Statements[0].(*ast.ReturnStmt).Value
+}
+
+func requireBinary(t *testing.T, expression ast.Expr, operator token.Kind) *ast.BinaryExpr {
+	t.Helper()
+	binary, ok := expression.(*ast.BinaryExpr)
+	if !ok {
+		t.Fatalf("expression type = %T, want *ast.BinaryExpr", expression)
+	}
+	if binary.Operator.Kind != operator {
+		t.Fatalf("operator = %s, want %s", binary.Operator.Kind, operator)
+	}
+	return binary
+}
+
+func requireInteger(t *testing.T, expression ast.Expr, literal string) {
+	t.Helper()
+	integer, ok := expression.(*ast.IntegerLiteral)
+	if !ok {
+		t.Fatalf("expression type = %T, want *ast.IntegerLiteral", expression)
+	}
+	if integer.Token.Literal != literal {
+		t.Fatalf("integer literal = %q, want %q", integer.Token.Literal, literal)
+	}
+}
