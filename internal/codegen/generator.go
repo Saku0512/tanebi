@@ -18,7 +18,7 @@ type Error struct {
 
 func (err *Error) Error() string { return err.Message }
 
-// Generate lowers a semantically analyzed Chapter 11 AST into textual LLVM IR.
+// Generate lowers a semantically analyzed Chapter 12 AST into textual LLVM IR.
 func Generate(program *ast.Program, analysis *semantic.Result) (string, error) {
 	if program == nil || len(program.Functions) == 0 {
 		return "", &Error{Message: "program must contain at least one function"}
@@ -232,6 +232,25 @@ func (generator *functionGenerator) generateBlock(block *ast.BlockStmt) (bool, e
 			} else {
 				fmt.Fprintf(&generator.body, "if.end.%d:\n", blockID)
 			}
+		case *ast.WhileStmt:
+			blockID := generator.nextBlock
+			generator.nextBlock++
+			fmt.Fprintf(&generator.body, "  br label %%while.cond.%d\n", blockID)
+			fmt.Fprintf(&generator.body, "while.cond.%d:\n", blockID)
+			condition, err := generator.generateExpression(statement.Condition)
+			if err != nil {
+				return false, err
+			}
+			fmt.Fprintf(&generator.body, "  br i1 %s, label %%while.body.%d, label %%while.end.%d\n", condition, blockID, blockID)
+			fmt.Fprintf(&generator.body, "while.body.%d:\n", blockID)
+			bodyReturned, err := generator.generateBlock(statement.Body)
+			if err != nil {
+				return false, err
+			}
+			if !bodyReturned {
+				fmt.Fprintf(&generator.body, "  br label %%while.cond.%d\n", blockID)
+			}
+			fmt.Fprintf(&generator.body, "while.end.%d:\n", blockID)
 		default:
 			return false, &Error{Span: statement.Span(), Message: fmt.Sprintf("unsupported Chapter 11 statement %T", statement)}
 		}
@@ -264,6 +283,11 @@ func (generator *functionGenerator) preallocateBlock(block *ast.BlockStmt) error
 				if err := generator.preallocateBlock(conditional.Else); err != nil {
 					return err
 				}
+			}
+		}
+		if loop, ok := statement.(*ast.WhileStmt); ok {
+			if err := generator.preallocateBlock(loop.Body); err != nil {
+				return err
 			}
 		}
 	}
@@ -418,6 +442,9 @@ func collectStringsFromBlock(block *ast.BlockStmt, names map[*ast.StringLiteral]
 			collectStringsFromBlock(conditional.Then, names, globals, index)
 			if conditional.Else != nil {
 				collectStringsFromBlock(conditional.Else, names, globals, index)
+			}
+			if loop, ok := statement.(*ast.WhileStmt); ok {
+				collectStringsFromBlock(loop.Body, names, globals, index)
 			}
 		}
 	}

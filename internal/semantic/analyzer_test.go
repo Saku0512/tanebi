@@ -128,6 +128,7 @@ func TestAnalyzeRejectsSemanticErrors(t *testing.T) {
 		{name: "unreachable", source: "fn main(): int { return 0; let x: int = 1; }", offender: "let", wantMessage: "statement after return is unreachable"},
 		{name: "if condition int", source: "fn main(): int { if 1 { return 0; } return 0; }", offender: "1", wantMessage: "if condition type mismatch: expected bool, got int"},
 		{name: "shadowing", source: "fn main(): int { let x: int = 1; if true { let x: int = 2; } return x; }", offender: "x: int = 2", wantMessage: `duplicate variable "x"`},
+		{name: "while condition int", source: "fn main(): int { while 1 { print(1); } return 0; }", offender: "1", wantMessage: "while condition type mismatch: expected bool, got int"},
 	}
 
 	for _, test := range tests {

@@ -59,6 +59,8 @@ func formatNode(node Node) formattedNode {
 			children = append(children, formattedNode{label: "Else", children: []formattedNode{formatNode(node.Else)}})
 		}
 		return formattedNode{label: "If", children: children}
+	case *WhileStmt:
+		return formattedNode{label: "While", children: []formattedNode{{label: "Condition", children: []formattedNode{formatNode(node.Condition)}}, {label: "Body", children: []formattedNode{formatNode(node.Body)}}}}
 	case *IntegerLiteral:
 		return formattedNode{label: "Integer " + node.Token.Literal}
 	case *BooleanLiteral:

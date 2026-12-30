@@ -144,6 +144,17 @@ func (analyzer *analyzer) analyzeBlock(scope *Scope, block *ast.BlockStmt) (bool
 				}
 			}
 			returned = statement.Else != nil && thenReturned && elseReturned
+		case *ast.WhileStmt:
+			conditionType, err := analyzer.analyzeExpression(scope, statement.Condition)
+			if err != nil {
+				return false, err
+			}
+			if conditionType != Bool {
+				return false, typeMismatch(statement.Condition.Span(), "while condition", Bool, conditionType)
+			}
+			if _, err := analyzer.analyzeBlock(NewScope(scope), statement.Body); err != nil {
+				return false, err
+			}
 		default:
 			return false, &Error{Span: statement.Span(), Message: fmt.Sprintf("unsupported statement %T", statement)}
 		}

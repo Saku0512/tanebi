@@ -19,6 +19,7 @@ var (
 	_ ast.Stmt = (*ast.Assignment)(nil)
 	_ ast.Stmt = (*ast.PrintStmt)(nil)
 	_ ast.Stmt = (*ast.IfStmt)(nil)
+	_ ast.Stmt = (*ast.WhileStmt)(nil)
 )
 
 func TestConcreteNodesReturnTheirSourceSpan(t *testing.T) {
