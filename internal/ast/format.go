@@ -48,10 +48,19 @@ func formatNode(node Node) formattedNode {
 		}
 	case *Assignment:
 		return formattedNode{label: "Assign " + node.Name.Literal, children: []formattedNode{formatNode(node.Value)}}
+	case *PrintStmt:
+		if node.String != nil {
+			return formattedNode{label: "Print", children: []formattedNode{formatNode(node.String)}}
+		}
+		return formattedNode{label: "Print", children: []formattedNode{formatNode(node.Value)}}
 	case *IntegerLiteral:
 		return formattedNode{label: "Integer " + node.Token.Literal}
 	case *BooleanLiteral:
 		return formattedNode{label: "Boolean " + node.Token.Literal}
+	case *StringLiteral:
+		return formattedNode{label: fmt.Sprintf("String %q", node.Token.Decoded)}
+	case *InputExpr:
+		return formattedNode{label: "Input"}
 	case *Identifier:
 		return formattedNode{label: "Identifier " + node.Token.Literal}
 	case *UnaryExpr:

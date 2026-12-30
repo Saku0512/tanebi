@@ -83,7 +83,7 @@ func TestParseRejectsMalformedStructure(t *testing.T) {
 		{name: "missing function name", input: "fn (): int { return 0; }", wantLine: 1, wantColumn: 4, wantMessage: "identifier"},
 		{name: "non-empty parameters", input: "fn main(x): int { return 0; }", wantLine: 1, wantColumn: 9, wantMessage: ")"},
 		{name: "non-int return type", input: "fn main(): bool { return 0; }", wantLine: 1, wantColumn: 12, wantMessage: "int"},
-		{name: "unsupported statement", input: "fn main(): int { print(0); }", wantLine: 1, wantColumn: 18, wantMessage: "return"},
+		{name: "unsupported statement", input: "fn main(): int { if true {} }", wantLine: 1, wantColumn: 18, wantMessage: "return"},
 		{name: "missing semicolon", input: "fn main(): int { return 0 }", wantLine: 1, wantColumn: 27, wantMessage: ";"},
 		{name: "missing closing brace", input: "fn main(): int { return 0;", wantLine: 1, wantColumn: 27, wantMessage: "}"},
 		{name: "extra non-function input", input: "fn main(): int { return 0; } 42", wantLine: 1, wantColumn: 30, wantMessage: "fn"},
@@ -292,6 +292,51 @@ func TestParseBooleanComparisonAndEqualityPrecedence(t *testing.T) {
 	boolean, ok := equality.Right.(*ast.BooleanLiteral)
 	if !ok || boolean.Token.Kind != token.False {
 		t.Fatalf("equality right = %#v, want false literal", equality.Right)
+	}
+}
+
+func TestParsePrintAndInput(t *testing.T) {
+	program := parseSource(t, []byte(`fn main(): int {
+    print("Enter:\n");
+    let x: int = input();
+    print(x);
+    print(true);
+    return 0;
+}`))
+	statements := program.Functions[0].Body.Statements
+	if len(statements) != 5 {
+		t.Fatalf("statement count = %d, want 5", len(statements))
+	}
+	stringPrint := statements[0].(*ast.PrintStmt)
+	if stringPrint.String == nil || stringPrint.String.Token.Decoded != "Enter:\n" || stringPrint.Value != nil {
+		t.Fatalf("string print = %#v", stringPrint)
+	}
+	declaration := statements[1].(*ast.VariableDecl)
+	if _, ok := declaration.Initializer.(*ast.InputExpr); !ok {
+		t.Fatalf("initializer = %T, want *ast.InputExpr", declaration.Initializer)
+	}
+	if statements[2].(*ast.PrintStmt).Value.(*ast.Identifier).Token.Literal != "x" {
+		t.Fatal("print(x) did not retain identifier")
+	}
+	if _, ok := statements[3].(*ast.PrintStmt).Value.(*ast.BooleanLiteral); !ok {
+		t.Fatalf("print(true) value = %T", statements[3].(*ast.PrintStmt).Value)
+	}
+}
+
+func TestParseRejectsMalformedIO(t *testing.T) {
+	for _, text := range []string{
+		"fn main(): int { print(); return 0; }",
+		"fn main(): int { print(1, 2); return 0; }",
+		"fn main(): int { let x: int = input(1); return x; }",
+	} {
+		input := []byte(text)
+		tokens, err := lexer.Lex("io.tbi", input)
+		if err != nil {
+			t.Fatalf("Lex() error = %v", err)
+		}
+		if _, err := parser.Parse("io.tbi", input, tokens); err == nil {
+			t.Fatalf("Parse(%q) error = nil", text)
+		}
 	}
 }
 

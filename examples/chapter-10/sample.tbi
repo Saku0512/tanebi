@@ -1,0 +1,7 @@
+fn main(): int {
+    print("Enter a number:");
+    let x: int = input();
+    print(x + 10);
+    print(x > 0);
+    return 0;
+}

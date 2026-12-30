@@ -18,7 +18,7 @@ type Error struct {
 
 func (err *Error) Error() string { return err.Message }
 
-// Generate lowers a semantically analyzed Chapter 9 AST into textual LLVM IR.
+// Generate lowers a semantically analyzed Chapter 10 AST into textual LLVM IR.
 func Generate(program *ast.Program, analysis *semantic.Result) (string, error) {
 	if program == nil || len(program.Functions) == 0 {
 		return "", &Error{Message: "program must contain at least one function"}
@@ -27,22 +27,48 @@ func Generate(program *ast.Program, analysis *semantic.Result) (string, error) {
 		return "", &Error{Message: "semantic analysis result is required"}
 	}
 
+	stringNames, stringGlobals := collectStrings(program)
 	functions := make([]string, 0, len(program.Functions))
-	needsExit := false
+	needsArithmetic := false
+	needsPrintInt, needsPrintBool := false, false
+	needsPrintString, needsInput := false, false
 	for _, function := range program.Functions {
-		generator := functionGenerator{function: function, analysis: analysis}
+		generator := functionGenerator{function: function, analysis: analysis, stringNames: stringNames}
 		generated, err := generator.generate()
 		if err != nil {
 			return "", err
 		}
 		functions = append(functions, generated)
-		needsExit = needsExit || generator.needsArithmeticError
+		needsArithmetic = needsArithmetic || generator.needsArithmeticError
+		needsPrintInt = needsPrintInt || generator.needsPrintInt
+		needsPrintBool = needsPrintBool || generator.needsPrintBool
+		needsPrintString = needsPrintString || generator.needsPrintString
+		needsInput = needsInput || generator.needsInput
 	}
 
 	var module strings.Builder
 	module.WriteString("; Target selected by Clang\n\n")
-	if needsExit {
-		module.WriteString("declare void @exit(i32) noreturn\n\n")
+	if stringGlobals != "" {
+		module.WriteString(stringGlobals)
+		module.WriteByte('\n')
+	}
+	if needsPrintInt {
+		module.WriteString("declare void @ml_print_int(i32)\n")
+	}
+	if needsPrintBool {
+		module.WriteString("declare void @ml_print_bool(i32)\n")
+	}
+	if needsPrintString {
+		module.WriteString("declare void @ml_print_string(ptr)\n")
+	}
+	if needsInput {
+		module.WriteString("declare i32 @ml_input_int()\n")
+	}
+	if needsArithmetic {
+		module.WriteString("declare void @ml_arithmetic_error(i32) noreturn\n")
+	}
+	if needsPrintInt || needsPrintBool || needsPrintString || needsInput || needsArithmetic {
+		module.WriteByte('\n')
 	}
 	for index, function := range functions {
 		if index > 0 {
@@ -54,16 +80,21 @@ func Generate(program *ast.Program, analysis *semantic.Result) (string, error) {
 }
 
 type functionGenerator struct {
-	function  *ast.FunctionDecl
-	analysis  *semantic.Result
-	allocas   strings.Builder
-	body      strings.Builder
-	nextValue int
-	nextBlock int
-	nextSlot  int
-	slots     map[semantic.SymbolID]string
+	function    *ast.FunctionDecl
+	analysis    *semantic.Result
+	allocas     strings.Builder
+	body        strings.Builder
+	nextValue   int
+	nextBlock   int
+	nextSlot    int
+	slots       map[semantic.SymbolID]string
+	stringNames map[*ast.StringLiteral]string
 
 	needsArithmeticError bool
+	needsPrintInt        bool
+	needsPrintBool       bool
+	needsPrintString     bool
+	needsInput           bool
 }
 
 func (generator *functionGenerator) generate() (string, error) {
@@ -110,16 +141,38 @@ func (generator *functionGenerator) generate() (string, error) {
 			}
 			fmt.Fprintf(&generator.body, "  ret i32 %s\n", value)
 			returned = true
+		case *ast.PrintStmt:
+			if statement.String != nil {
+				generator.needsPrintString = true
+				fmt.Fprintf(&generator.body, "  call void @ml_print_string(ptr %s)\n", generator.stringNames[statement.String])
+				continue
+			}
+			value, err := generator.generateExpression(statement.Value)
+			if err != nil {
+				return "", err
+			}
+			if generator.analysis.ExpressionTypes[statement.Value] == semantic.Bool {
+				generator.needsPrintBool = true
+				wide := generator.valueName()
+				fmt.Fprintf(&generator.body, "  %s = zext i1 %s to i32\n", wide, value)
+				fmt.Fprintf(&generator.body, "  call void @ml_print_bool(i32 %s)\n", wide)
+			} else {
+				generator.needsPrintInt = true
+				fmt.Fprintf(&generator.body, "  call void @ml_print_int(i32 %s)\n", value)
+			}
 		default:
-			return "", &Error{Span: statement.Span(), Message: fmt.Sprintf("unsupported Chapter 9 statement %T", statement)}
+			return "", &Error{Span: statement.Span(), Message: fmt.Sprintf("unsupported Chapter 10 statement %T", statement)}
 		}
 	}
 	if !returned {
-		return "", &Error{Span: generator.function.Body.Span(), Message: "Chapter 9 functions must end with a return statement"}
+		return "", &Error{Span: generator.function.Body.Span(), Message: "Chapter 10 functions must end with a return statement"}
 	}
 	if generator.needsArithmeticError {
 		generator.body.WriteString("arith.error:\n")
-		generator.body.WriteString("  call void @exit(i32 1)\n")
+		generator.body.WriteString("  call void @ml_arithmetic_error(i32 1)\n")
+		generator.body.WriteString("  unreachable\n")
+		generator.body.WriteString("arith.overflow:\n")
+		generator.body.WriteString("  call void @ml_arithmetic_error(i32 2)\n")
 		generator.body.WriteString("  unreachable\n")
 	}
 
@@ -163,6 +216,11 @@ func (generator *functionGenerator) generateExpression(expression ast.Expr) (str
 			return "1", nil
 		}
 		return "0", nil
+	case *ast.InputExpr:
+		generator.needsInput = true
+		result := generator.valueName()
+		fmt.Fprintf(&generator.body, "  %s = call i32 @ml_input_int()\n", result)
+		return result, nil
 	case *ast.Identifier:
 		symbol := generator.analysis.Identifiers[expression]
 		if symbol == nil {
@@ -261,12 +319,36 @@ func (generator *functionGenerator) generateDivision(instruction string, left st
 	fmt.Fprintf(&generator.body, "  %s = icmp eq i32 %s, -1\n", minusOne, right)
 	overflow := generator.valueName()
 	fmt.Fprintf(&generator.body, "  %s = and i1 %s, %s\n", overflow, minimum, minusOne)
-	fmt.Fprintf(&generator.body, "  br i1 %s, label %%arith.error, label %%arith.ok.%d\n", overflow, block)
+	fmt.Fprintf(&generator.body, "  br i1 %s, label %%arith.overflow, label %%arith.ok.%d\n", overflow, block)
 	fmt.Fprintf(&generator.body, "arith.ok.%d:\n", block)
 
 	result := generator.valueName()
 	fmt.Fprintf(&generator.body, "  %s = %s i32 %s, %s\n", result, instruction, left, right)
 	return result
+}
+
+func collectStrings(program *ast.Program) (map[*ast.StringLiteral]string, string) {
+	names := make(map[*ast.StringLiteral]string)
+	var globals strings.Builder
+	index := 0
+	for _, function := range program.Functions {
+		for _, statement := range function.Body.Statements {
+			printStatement, ok := statement.(*ast.PrintStmt)
+			if !ok || printStatement.String == nil {
+				continue
+			}
+			name := fmt.Sprintf("@.str.%d", index)
+			index++
+			names[printStatement.String] = name
+			value := append([]byte(printStatement.String.Token.Decoded), 0)
+			fmt.Fprintf(&globals, "%s = private unnamed_addr constant [%d x i8] c\"", name, len(value))
+			for _, current := range value {
+				fmt.Fprintf(&globals, "\\%02X", current)
+			}
+			globals.WriteString("\"\n")
+		}
+	}
+	return names, globals.String()
 }
 
 func llvmType(value semantic.Type) string {

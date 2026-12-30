@@ -22,7 +22,7 @@ func (err *Error) Error() string {
 	return fmt.Sprintf("%s:%d:%d: %s", err.Filename, err.Position.Line, err.Position.Column, err.Message)
 }
 
-// Parse converts a complete lexer token stream into the Chapter 9 AST subset.
+// Parse converts a complete lexer token stream into the Chapter 10 AST subset.
 func Parse(filename string, input []byte, tokens []token.Token) (*ast.Program, error) {
 	if len(tokens) == 0 || tokens[len(tokens)-1].Kind != token.EOF {
 		span := source.Span{Start: len(input), End: len(input)}
@@ -148,9 +148,42 @@ func (parser *parser) parseStatement() (ast.Stmt, error) {
 		return parser.parseVariableDeclaration()
 	case token.Identifier:
 		return parser.parseAssignment()
+	case token.Print:
+		return parser.parsePrintStatement()
 	default:
-		return nil, parser.unexpected("return, let, assignment, or }")
+		return nil, parser.unexpected("return, let, assignment, print, or }")
 	}
+}
+
+func (parser *parser) parsePrintStatement() (*ast.PrintStmt, error) {
+	keyword, err := parser.expect(token.Print, "print")
+	if err != nil {
+		return nil, err
+	}
+	leftParen, err := parser.expect(token.LeftParen, "(")
+	if err != nil {
+		return nil, err
+	}
+	var value ast.Expr
+	var stringLiteral *ast.StringLiteral
+	if parser.current().Kind == token.String {
+		literal := parser.advance()
+		stringLiteral = &ast.StringLiteral{Token: literal, Source: literal.Span}
+	} else {
+		value, err = parser.parseExpression()
+		if err != nil {
+			return nil, err
+		}
+	}
+	rightParen, err := parser.expect(token.RightParen, ")")
+	if err != nil {
+		return nil, err
+	}
+	semicolon, err := parser.expect(token.Semicolon, ";")
+	if err != nil {
+		return nil, err
+	}
+	return &ast.PrintStmt{Keyword: keyword, LeftParen: leftParen, Value: value, String: stringLiteral, RightParen: rightParen, Semicolon: semicolon, Source: source.Span{Start: keyword.Span.Start, End: semicolon.Span.End}}, nil
 }
 
 func (parser *parser) parseVariableDeclaration() (*ast.VariableDecl, error) {
@@ -341,6 +374,18 @@ func (parser *parser) parseUnary() (ast.Expr, error) {
 }
 
 func (parser *parser) parsePrimary() (ast.Expr, error) {
+	if parser.current().Kind == token.Input {
+		keyword := parser.advance()
+		leftParen, err := parser.expect(token.LeftParen, "(")
+		if err != nil {
+			return nil, err
+		}
+		rightParen, err := parser.expect(token.RightParen, ")")
+		if err != nil {
+			return nil, err
+		}
+		return &ast.InputExpr{Keyword: keyword, LeftParen: leftParen, RightParen: rightParen, Source: source.Span{Start: keyword.Span.Start, End: rightParen.Span.End}}, nil
+	}
 	if parser.current().Kind == token.Identifier {
 		identifier := parser.advance()
 		return &ast.Identifier{Token: identifier, Source: identifier.Span}, nil

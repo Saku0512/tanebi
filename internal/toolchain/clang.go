@@ -23,6 +23,15 @@ func NewClang(executable string) *Clang {
 
 // Compile compiles ir and atomically places the successful executable at outputPath.
 func (c *Clang) Compile(ctx context.Context, ir string, outputPath string) error {
+	return c.compile(ctx, ir, "", outputPath)
+}
+
+// CompileWithRuntime compiles ir and links the supplied C runtime atomically.
+func (c *Clang) CompileWithRuntime(ctx context.Context, ir string, runtimeSource string, outputPath string) error {
+	return c.compile(ctx, ir, runtimeSource, outputPath)
+}
+
+func (c *Clang) compile(ctx context.Context, ir string, runtimeSource string, outputPath string) error {
 	outputDir := filepath.Dir(outputPath)
 	info, err := os.Stat(outputDir)
 	if err != nil {
@@ -42,6 +51,14 @@ func (c *Clang) Compile(ctx context.Context, ir string, outputPath string) error
 	if err := os.WriteFile(irPath, []byte(ir), 0o600); err != nil {
 		return fmt.Errorf("write temporary LLVM IR: %w", err)
 	}
+	arguments := []string{irPath}
+	if runtimeSource != "" {
+		runtimePath := filepath.Join(tempDir, "runtime.c")
+		if err := os.WriteFile(runtimePath, []byte(runtimeSource), 0o600); err != nil {
+			return fmt.Errorf("write temporary runtime: %w", err)
+		}
+		arguments = append(arguments, runtimePath, "-std=c11")
+	}
 
 	stagingFile, err := os.CreateTemp(outputDir, ".tanebi-output-*")
 	if err != nil {
@@ -58,7 +75,8 @@ func (c *Clang) Compile(ctx context.Context, ir string, outputPath string) error
 	defer os.Remove(stagingPath)
 
 	var stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, c.executable, irPath, "-o", stagingPath)
+	arguments = append(arguments, "-o", stagingPath)
+	cmd := exec.CommandContext(ctx, c.executable, arguments...)
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		detail := strings.TrimSpace(stderr.String())

@@ -11,6 +11,7 @@ import (
 	"github.com/Saku0512/tanebi/internal/codegen"
 	"github.com/Saku0512/tanebi/internal/lexer"
 	"github.com/Saku0512/tanebi/internal/parser"
+	langruntime "github.com/Saku0512/tanebi/internal/runtime"
 	"github.com/Saku0512/tanebi/internal/semantic"
 	"github.com/Saku0512/tanebi/internal/source"
 	"github.com/Saku0512/tanebi/internal/toolchain"
@@ -49,7 +50,7 @@ func TestGenerateGuardsDivisionAndRemainder(t *testing.T) {
 	}
 
 	wants := []string{
-		"declare void @exit(i32) noreturn",
+		"declare void @ml_arithmetic_error(i32) noreturn",
 		"%v0 = icmp eq i32 5, 0",
 		"br i1 %v0, label %arith.error, label %arith.check.0",
 		"arith.check.0:",
@@ -64,7 +65,9 @@ func TestGenerateGuardsDivisionAndRemainder(t *testing.T) {
 		"arith.ok.1:",
 		"srem i32 %v4, 7",
 		"arith.error:",
-		"call void @exit(i32 1)",
+		"call void @ml_arithmetic_error(i32 1)",
+		"arith.overflow:",
+		"call void @ml_arithmetic_error(i32 2)",
 		"unreachable",
 	}
 	for _, want := range wants {
@@ -86,7 +89,7 @@ func TestGeneratedArithmeticIRCompilesWithClang(t *testing.T) {
 		t.Fatalf("Generate() error = %v", err)
 	}
 	outputPath := filepath.Join(t.TempDir(), "arithmetic-program")
-	if err := toolchain.NewClang("clang").Compile(context.Background(), ir, outputPath); err != nil {
+	if err := toolchain.NewClang("clang").CompileWithRuntime(context.Background(), ir, langruntime.Source, outputPath); err != nil {
 		t.Fatalf("Compile() error = %v\nIR:\n%s", err, ir)
 	}
 	err = exec.Command(outputPath).Run()
@@ -196,7 +199,7 @@ func TestGenerateVariableInitializerWithDivisionCompiles(t *testing.T) {
 		t.Fatalf("allocas are not grouped at the top of entry:\n%s", ir)
 	}
 	outputPath := filepath.Join(t.TempDir(), "variable-division")
-	if err := toolchain.NewClang("clang").Compile(context.Background(), ir, outputPath); err != nil {
+	if err := toolchain.NewClang("clang").CompileWithRuntime(context.Background(), ir, langruntime.Source, outputPath); err != nil {
 		t.Fatalf("Compile() error = %v\nIR:\n%s", err, ir)
 	}
 	err = exec.Command(outputPath).Run()
@@ -235,6 +238,35 @@ func TestGenerateBooleanStorageAndOperators(t *testing.T) {
 	outputPath := filepath.Join(t.TempDir(), "typed-variables")
 	if err := toolchain.NewClang("clang").Compile(context.Background(), ir, outputPath); err != nil {
 		t.Fatalf("Compile() error = %v\nIR:\n%s", err, ir)
+	}
+}
+
+func TestGenerateStandardIOCallsAndStringConstants(t *testing.T) {
+	ir, err := generateSource(t, `fn main(): int {
+    print("Hi\n");
+    let x: int = input();
+    print(x);
+    print(true);
+    return 0;
+}`)
+	if err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+	for _, want := range []string{
+		`@.str.0 = private unnamed_addr constant [4 x i8] c"\48\69\0A\00"`,
+		"declare void @ml_print_int(i32)",
+		"declare void @ml_print_bool(i32)",
+		"declare void @ml_print_string(ptr)",
+		"declare i32 @ml_input_int()",
+		"call void @ml_print_string(ptr @.str.0)",
+		"call i32 @ml_input_int()",
+		"call void @ml_print_int(i32",
+		"zext i1 1 to i32",
+		"call void @ml_print_bool(i32",
+	} {
+		if !strings.Contains(ir, want) {
+			t.Fatalf("generated IR lacks %q:\n%s", want, ir)
+		}
 	}
 }
 

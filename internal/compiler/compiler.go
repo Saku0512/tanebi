@@ -9,6 +9,7 @@ import (
 	"github.com/Saku0512/tanebi/internal/codegen"
 	"github.com/Saku0512/tanebi/internal/lexer"
 	"github.com/Saku0512/tanebi/internal/parser"
+	langruntime "github.com/Saku0512/tanebi/internal/runtime"
 	"github.com/Saku0512/tanebi/internal/semantic"
 	"github.com/Saku0512/tanebi/internal/source"
 	"github.com/Saku0512/tanebi/internal/toolchain"
@@ -68,7 +69,7 @@ func (compiler *Compiler) Compile(ctx context.Context, filename string, input []
 	if err != nil {
 		return err
 	}
-	if err := compiler.clang.Compile(ctx, ir, outputPath); err != nil {
+	if err := compiler.clang.CompileWithRuntime(ctx, ir, langruntime.Source, outputPath); err != nil {
 		return fmt.Errorf("compile generated LLVM IR: %w", err)
 	}
 	return nil

@@ -9,12 +9,13 @@ Tanebiは、コンパイラの仕組みを理解するための小さな静的�
 - 変数、四則演算、比較、条件分岐、ループ、関数、標準入出力
 - コンパイル先: 実行環境のネイティブ形式（Linux x86-64: ELF64、macOS arm64/x86-64: Mach-O 64-bit）
 
-## 第9章: 意味解析と型検査
+## 第10章: 標準入出力
 
 Linux x86-64またはmacOS、Go 1.27.1以上、Clang 15以上を用意し、リポジトリのルートで実行します。
 
 ```sh
-go run ./examples/chapter-09 examples/chapter-09/sample.tbi
+go run ./cmd/tanebi examples/chapter-10/sample.tbi -o ./program
+printf '22\n' | ./program
 ```
 
 テスト:

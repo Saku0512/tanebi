@@ -87,6 +87,24 @@ func TestAnalyzeAcceptsInt32Minimum(t *testing.T) {
 	}
 }
 
+func TestAnalyzeAcceptsTypedPrintAndInput(t *testing.T) {
+	program := parseProgram(t, `fn main(): int {
+    print("value");
+    let x: int = input();
+    print(x);
+    print(x > 0);
+    return 0;
+}`)
+	result, err := semantic.Analyze(program)
+	if err != nil {
+		t.Fatalf("Analyze() error = %v", err)
+	}
+	input := program.Functions[0].Body.Statements[1].(*ast.VariableDecl).Initializer
+	if result.ExpressionTypes[input] != semantic.Int {
+		t.Fatalf("input type = %s, want int", result.ExpressionTypes[input])
+	}
+}
+
 func TestAnalyzeRejectsSemanticErrors(t *testing.T) {
 	tests := []struct {
 		name        string

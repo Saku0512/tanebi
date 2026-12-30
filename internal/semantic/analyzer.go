@@ -107,6 +107,12 @@ func (analyzer *analyzer) analyzeFunction(function *ast.FunctionDecl) error {
 				return typeMismatch(statement.Value.Span(), "return", Int, valueType)
 			}
 			returned = true
+		case *ast.PrintStmt:
+			if statement.String == nil {
+				if _, err := analyzer.analyzeExpression(scope, statement.Value); err != nil {
+					return err
+				}
+			}
 		default:
 			return &Error{Span: statement.Span(), Message: fmt.Sprintf("unsupported statement %T", statement)}
 		}
@@ -123,6 +129,8 @@ func (analyzer *analyzer) analyzeExpression(scope *Scope, expression ast.Expr) (
 		return analyzer.analyzeInteger(expression, false)
 	case *ast.BooleanLiteral:
 		return analyzer.recordType(expression, Bool), nil
+	case *ast.InputExpr:
+		return analyzer.recordType(expression, Int), nil
 	case *ast.Identifier:
 		symbol, ok := scope.Resolve(expression.Token.Literal)
 		if !ok {

@@ -74,6 +74,17 @@ type Assignment struct {
 	Source    source.Span
 }
 
+// PrintStmt writes one value or string literal followed by a newline.
+type PrintStmt struct {
+	Keyword    token.Token
+	LeftParen  token.Token
+	Value      Expr
+	String     *StringLiteral
+	RightParen token.Token
+	Semicolon  token.Token
+	Source     source.Span
+}
+
 // IntegerLiteral is an unvalidated decimal integer spelling.
 type IntegerLiteral struct {
 	Token  token.Token
@@ -84,6 +95,20 @@ type IntegerLiteral struct {
 type BooleanLiteral struct {
 	Token  token.Token
 	Source source.Span
+}
+
+// StringLiteral is a print-only decoded UTF-8 string.
+type StringLiteral struct {
+	Token  token.Token
+	Source source.Span
+}
+
+// InputExpr reads one signed 32-bit integer from standard input.
+type InputExpr struct {
+	Keyword    token.Token
+	LeftParen  token.Token
+	RightParen token.Token
+	Source     source.Span
 }
 
 // Identifier refers to a variable by name.
@@ -114,8 +139,11 @@ func (node *BlockStmt) Span() source.Span      { return node.Source }
 func (node *ReturnStmt) Span() source.Span     { return node.Source }
 func (node *VariableDecl) Span() source.Span   { return node.Source }
 func (node *Assignment) Span() source.Span     { return node.Source }
+func (node *PrintStmt) Span() source.Span      { return node.Source }
 func (node *IntegerLiteral) Span() source.Span { return node.Source }
 func (node *BooleanLiteral) Span() source.Span { return node.Source }
+func (node *StringLiteral) Span() source.Span  { return node.Source }
+func (node *InputExpr) Span() source.Span      { return node.Source }
 func (node *Identifier) Span() source.Span     { return node.Source }
 func (node *UnaryExpr) Span() source.Span      { return node.Source }
 func (node *BinaryExpr) Span() source.Span     { return node.Source }
@@ -123,9 +151,11 @@ func (node *BinaryExpr) Span() source.Span     { return node.Source }
 func (*ReturnStmt) stmtNode()   {}
 func (*VariableDecl) stmtNode() {}
 func (*Assignment) stmtNode()   {}
+func (*PrintStmt) stmtNode()    {}
 
 func (*IntegerLiteral) exprNode() {}
 func (*BooleanLiteral) exprNode() {}
+func (*InputExpr) exprNode()      {}
 func (*Identifier) exprNode()     {}
 func (*UnaryExpr) exprNode()      {}
 func (*BinaryExpr) exprNode()     {}

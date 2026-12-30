@@ -13,9 +13,11 @@ var (
 	_ ast.Expr = (*ast.UnaryExpr)(nil)
 	_ ast.Expr = (*ast.BinaryExpr)(nil)
 	_ ast.Expr = (*ast.Identifier)(nil)
+	_ ast.Expr = (*ast.InputExpr)(nil)
 	_ ast.Stmt = (*ast.ReturnStmt)(nil)
 	_ ast.Stmt = (*ast.VariableDecl)(nil)
 	_ ast.Stmt = (*ast.Assignment)(nil)
+	_ ast.Stmt = (*ast.PrintStmt)(nil)
 )
 
 func TestConcreteNodesReturnTheirSourceSpan(t *testing.T) {
@@ -35,6 +37,9 @@ func TestConcreteNodesReturnTheirSourceSpan(t *testing.T) {
 		{"identifier", &ast.Identifier{Source: source.Span{Start: 29, End: 31}}, source.Span{Start: 29, End: 31}},
 		{"variable declaration", &ast.VariableDecl{Source: source.Span{Start: 31, End: 35}}, source.Span{Start: 31, End: 35}},
 		{"assignment", &ast.Assignment{Source: source.Span{Start: 35, End: 40}}, source.Span{Start: 35, End: 40}},
+		{"input", &ast.InputExpr{Source: source.Span{Start: 40, End: 47}}, source.Span{Start: 40, End: 47}},
+		{"string", &ast.StringLiteral{Source: source.Span{Start: 47, End: 52}}, source.Span{Start: 47, End: 52}},
+		{"print", &ast.PrintStmt{Source: source.Span{Start: 52, End: 60}}, source.Span{Start: 52, End: 60}},
 	}
 
 	for _, test := range tests {
