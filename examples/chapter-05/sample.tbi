@@ -1,0 +1,6 @@
+fn main(): int {
+    // Lexer ignores this comment.
+    print("Hello,\nTanebi!");
+    let x: int = 10 + 20;
+    return x;
+}
