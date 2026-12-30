@@ -1,0 +1,10 @@
+fn square(value: int): int {
+    let result: int = value * value;
+    return result;
+}
+
+fn main(): int {
+    let answer: int = square(10);
+    print(answer + 0);
+    return 0;
+}
