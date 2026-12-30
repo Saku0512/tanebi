@@ -85,6 +85,16 @@ type PrintStmt struct {
 	Source     source.Span
 }
 
+// IfStmt conditionally executes one of two blocks.
+type IfStmt struct {
+	Keyword     token.Token
+	Condition   Expr
+	Then        *BlockStmt
+	ElseKeyword token.Token
+	Else        *BlockStmt
+	Source      source.Span
+}
+
 // IntegerLiteral is an unvalidated decimal integer spelling.
 type IntegerLiteral struct {
 	Token  token.Token
@@ -140,6 +150,7 @@ func (node *ReturnStmt) Span() source.Span     { return node.Source }
 func (node *VariableDecl) Span() source.Span   { return node.Source }
 func (node *Assignment) Span() source.Span     { return node.Source }
 func (node *PrintStmt) Span() source.Span      { return node.Source }
+func (node *IfStmt) Span() source.Span         { return node.Source }
 func (node *IntegerLiteral) Span() source.Span { return node.Source }
 func (node *BooleanLiteral) Span() source.Span { return node.Source }
 func (node *StringLiteral) Span() source.Span  { return node.Source }
@@ -152,6 +163,7 @@ func (*ReturnStmt) stmtNode()   {}
 func (*VariableDecl) stmtNode() {}
 func (*Assignment) stmtNode()   {}
 func (*PrintStmt) stmtNode()    {}
+func (*IfStmt) stmtNode()       {}
 
 func (*IntegerLiteral) exprNode() {}
 func (*BooleanLiteral) exprNode() {}

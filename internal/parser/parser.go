@@ -22,7 +22,7 @@ func (err *Error) Error() string {
 	return fmt.Sprintf("%s:%d:%d: %s", err.Filename, err.Position.Line, err.Position.Column, err.Message)
 }
 
-// Parse converts a complete lexer token stream into the Chapter 10 AST subset.
+// Parse converts a complete lexer token stream into the Chapter 11 AST subset.
 func Parse(filename string, input []byte, tokens []token.Token) (*ast.Program, error) {
 	if len(tokens) == 0 || tokens[len(tokens)-1].Kind != token.EOF {
 		span := source.Span{Start: len(input), End: len(input)}
@@ -150,9 +150,36 @@ func (parser *parser) parseStatement() (ast.Stmt, error) {
 		return parser.parseAssignment()
 	case token.Print:
 		return parser.parsePrintStatement()
+	case token.If:
+		return parser.parseIfStatement()
 	default:
 		return nil, parser.unexpected("return, let, assignment, print, or }")
 	}
+}
+
+func (parser *parser) parseIfStatement() (*ast.IfStmt, error) {
+	keyword, err := parser.expect(token.If, "if")
+	if err != nil {
+		return nil, err
+	}
+	condition, err := parser.parseExpression()
+	if err != nil {
+		return nil, err
+	}
+	thenBlock, err := parser.parseBlock()
+	if err != nil {
+		return nil, err
+	}
+	statement := &ast.IfStmt{Keyword: keyword, Condition: condition, Then: thenBlock, Source: source.Span{Start: keyword.Span.Start, End: thenBlock.Span().End}}
+	if parser.current().Kind == token.Else {
+		statement.ElseKeyword = parser.advance()
+		statement.Else, err = parser.parseBlock()
+		if err != nil {
+			return nil, err
+		}
+		statement.Source.End = statement.Else.Span().End
+	}
+	return statement, nil
 }
 
 func (parser *parser) parsePrintStatement() (*ast.PrintStmt, error) {

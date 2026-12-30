@@ -83,7 +83,7 @@ func TestParseRejectsMalformedStructure(t *testing.T) {
 		{name: "missing function name", input: "fn (): int { return 0; }", wantLine: 1, wantColumn: 4, wantMessage: "identifier"},
 		{name: "non-empty parameters", input: "fn main(x): int { return 0; }", wantLine: 1, wantColumn: 9, wantMessage: ")"},
 		{name: "non-int return type", input: "fn main(): bool { return 0; }", wantLine: 1, wantColumn: 12, wantMessage: "int"},
-		{name: "unsupported statement", input: "fn main(): int { if true {} }", wantLine: 1, wantColumn: 18, wantMessage: "return"},
+		{name: "unsupported statement", input: "fn main(): int { while true {} }", wantLine: 1, wantColumn: 18, wantMessage: "return"},
 		{name: "missing semicolon", input: "fn main(): int { return 0 }", wantLine: 1, wantColumn: 27, wantMessage: ";"},
 		{name: "missing closing brace", input: "fn main(): int { return 0;", wantLine: 1, wantColumn: 27, wantMessage: "}"},
 		{name: "extra non-function input", input: "fn main(): int { return 0; } 42", wantLine: 1, wantColumn: 30, wantMessage: "fn"},
@@ -320,6 +320,20 @@ func TestParsePrintAndInput(t *testing.T) {
 	}
 	if _, ok := statements[3].(*ast.PrintStmt).Value.(*ast.BooleanLiteral); !ok {
 		t.Fatalf("print(true) value = %T", statements[3].(*ast.PrintStmt).Value)
+	}
+}
+
+func TestParseIfElseWithNestedStatements(t *testing.T) {
+	program := parseSource(t, []byte(`fn main(): int {
+    if 1 < 2 { print("yes"); } else { print("no"); }
+    return 0;
+}`))
+	conditional, ok := program.Functions[0].Body.Statements[0].(*ast.IfStmt)
+	if !ok || conditional.Else == nil || len(conditional.Then.Statements) != 1 || len(conditional.Else.Statements) != 1 {
+		t.Fatalf("conditional = %#v", program.Functions[0].Body.Statements[0])
+	}
+	if condition, ok := conditional.Condition.(*ast.BinaryExpr); !ok || condition.Operator.Kind != token.Less {
+		t.Fatalf("condition = %#v", conditional.Condition)
 	}
 }
 

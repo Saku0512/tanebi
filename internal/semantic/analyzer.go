@@ -63,24 +63,35 @@ func (analyzer *analyzer) analyzeFunction(function *ast.FunctionDecl) error {
 		return &Error{Message: "function must have a body"}
 	}
 	scope := NewScope(nil)
+	returned, err := analyzer.analyzeBlock(scope, function.Body)
+	if err != nil {
+		return err
+	}
+	if !returned {
+		return &Error{Span: function.Body.Span(), Message: "function must end with a return statement"}
+	}
+	return nil
+}
+
+func (analyzer *analyzer) analyzeBlock(scope *Scope, block *ast.BlockStmt) (bool, error) {
 	returned := false
-	for _, statement := range function.Body.Statements {
+	for _, statement := range block.Statements {
 		if returned {
-			return &Error{Span: statement.Span(), Message: "statement after return is unreachable"}
+			return false, &Error{Span: statement.Span(), Message: "statement after return is unreachable"}
 		}
 		switch statement := statement.(type) {
 		case *ast.VariableDecl:
 			declaredType := typeFromToken(statement.Type)
 			initializerType, err := analyzer.analyzeExpression(scope, statement.Initializer)
 			if err != nil {
-				return err
+				return false, err
 			}
 			if initializerType != declaredType {
-				return typeMismatch(statement.Initializer.Span(), "initializer", declaredType, initializerType)
+				return false, typeMismatch(statement.Initializer.Span(), "initializer", declaredType, initializerType)
 			}
 			symbol := &Symbol{ID: analyzer.nextSymbolID, Name: statement.Name.Literal, Type: declaredType, Declaration: statement}
 			if !scope.Define(symbol) {
-				return &Error{Span: statement.Name.Span, Message: fmt.Sprintf("duplicate variable %q", statement.Name.Literal)}
+				return false, &Error{Span: statement.Name.Span, Message: fmt.Sprintf("duplicate variable %q", statement.Name.Literal)}
 			}
 			analyzer.nextSymbolID++
 			analyzer.result.Declarations[statement] = symbol
@@ -88,39 +99,56 @@ func (analyzer *analyzer) analyzeFunction(function *ast.FunctionDecl) error {
 		case *ast.Assignment:
 			symbol, ok := scope.Resolve(statement.Name.Literal)
 			if !ok {
-				return undeclared(statement.Name)
+				return false, undeclared(statement.Name)
 			}
 			valueType, err := analyzer.analyzeExpression(scope, statement.Value)
 			if err != nil {
-				return err
+				return false, err
 			}
 			if valueType != symbol.Type {
-				return typeMismatch(statement.Value.Span(), "assignment", symbol.Type, valueType)
+				return false, typeMismatch(statement.Value.Span(), "assignment", symbol.Type, valueType)
 			}
 			analyzer.result.Assignments[statement] = symbol
 		case *ast.ReturnStmt:
 			valueType, err := analyzer.analyzeExpression(scope, statement.Value)
 			if err != nil {
-				return err
+				return false, err
 			}
 			if valueType != Int {
-				return typeMismatch(statement.Value.Span(), "return", Int, valueType)
+				return false, typeMismatch(statement.Value.Span(), "return", Int, valueType)
 			}
 			returned = true
 		case *ast.PrintStmt:
 			if statement.String == nil {
 				if _, err := analyzer.analyzeExpression(scope, statement.Value); err != nil {
-					return err
+					return false, err
 				}
 			}
+		case *ast.IfStmt:
+			conditionType, err := analyzer.analyzeExpression(scope, statement.Condition)
+			if err != nil {
+				return false, err
+			}
+			if conditionType != Bool {
+				return false, typeMismatch(statement.Condition.Span(), "if condition", Bool, conditionType)
+			}
+			thenReturned, err := analyzer.analyzeBlock(NewScope(scope), statement.Then)
+			if err != nil {
+				return false, err
+			}
+			elseReturned := false
+			if statement.Else != nil {
+				elseReturned, err = analyzer.analyzeBlock(NewScope(scope), statement.Else)
+				if err != nil {
+					return false, err
+				}
+			}
+			returned = statement.Else != nil && thenReturned && elseReturned
 		default:
-			return &Error{Span: statement.Span(), Message: fmt.Sprintf("unsupported statement %T", statement)}
+			return false, &Error{Span: statement.Span(), Message: fmt.Sprintf("unsupported statement %T", statement)}
 		}
 	}
-	if !returned {
-		return &Error{Span: function.Body.Span(), Message: "function must end with a return statement"}
-	}
-	return nil
+	return returned, nil
 }
 
 func (analyzer *analyzer) analyzeExpression(scope *Scope, expression ast.Expr) (Type, error) {

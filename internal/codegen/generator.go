@@ -18,7 +18,7 @@ type Error struct {
 
 func (err *Error) Error() string { return err.Message }
 
-// Generate lowers a semantically analyzed Chapter 10 AST into textual LLVM IR.
+// Generate lowers a semantically analyzed Chapter 11 AST into textual LLVM IR.
 func Generate(program *ast.Program, analysis *semantic.Result) (string, error) {
 	if program == nil || len(program.Functions) == 0 {
 		return "", &Error{Message: "program must contain at least one function"}
@@ -106,66 +106,12 @@ func (generator *functionGenerator) generate() (string, error) {
 		return "", err
 	}
 
-	returned := false
-	for _, statement := range generator.function.Body.Statements {
-		if returned {
-			return "", &Error{Span: statement.Span(), Message: "statement after return is unreachable"}
-		}
-		switch statement := statement.(type) {
-		case *ast.VariableDecl:
-			value, err := generator.generateExpression(statement.Initializer)
-			if err != nil {
-				return "", err
-			}
-			symbol := generator.analysis.Declarations[statement]
-			if symbol == nil {
-				return "", &Error{Span: statement.Name.Span, Message: "missing resolved declaration symbol"}
-			}
-			slot := generator.slots[symbol.ID]
-			fmt.Fprintf(&generator.body, "  store %s %s, ptr %s\n", llvmType(symbol.Type), value, slot)
-		case *ast.Assignment:
-			symbol := generator.analysis.Assignments[statement]
-			if symbol == nil {
-				return "", &Error{Span: statement.Name.Span, Message: "missing resolved assignment symbol"}
-			}
-			slot := generator.slots[symbol.ID]
-			value, err := generator.generateExpression(statement.Value)
-			if err != nil {
-				return "", err
-			}
-			fmt.Fprintf(&generator.body, "  store %s %s, ptr %s\n", llvmType(symbol.Type), value, slot)
-		case *ast.ReturnStmt:
-			value, err := generator.generateExpression(statement.Value)
-			if err != nil {
-				return "", err
-			}
-			fmt.Fprintf(&generator.body, "  ret i32 %s\n", value)
-			returned = true
-		case *ast.PrintStmt:
-			if statement.String != nil {
-				generator.needsPrintString = true
-				fmt.Fprintf(&generator.body, "  call void @ml_print_string(ptr %s)\n", generator.stringNames[statement.String])
-				continue
-			}
-			value, err := generator.generateExpression(statement.Value)
-			if err != nil {
-				return "", err
-			}
-			if generator.analysis.ExpressionTypes[statement.Value] == semantic.Bool {
-				generator.needsPrintBool = true
-				wide := generator.valueName()
-				fmt.Fprintf(&generator.body, "  %s = zext i1 %s to i32\n", wide, value)
-				fmt.Fprintf(&generator.body, "  call void @ml_print_bool(i32 %s)\n", wide)
-			} else {
-				generator.needsPrintInt = true
-				fmt.Fprintf(&generator.body, "  call void @ml_print_int(i32 %s)\n", value)
-			}
-		default:
-			return "", &Error{Span: statement.Span(), Message: fmt.Sprintf("unsupported Chapter 10 statement %T", statement)}
-		}
+	returned, err := generator.generateBlock(generator.function.Body)
+	if err != nil {
+		return "", err
 	}
 	if !returned {
-		return "", &Error{Span: generator.function.Body.Span(), Message: "Chapter 10 functions must end with a return statement"}
+		return "", &Error{Span: generator.function.Body.Span(), Message: "Chapter 11 functions must end with a return statement"}
 	}
 	if generator.needsArithmeticError {
 		generator.body.WriteString("arith.error:\n")
@@ -189,20 +135,137 @@ func (generator *functionGenerator) generate() (string, error) {
 	return result.String(), nil
 }
 
+func (generator *functionGenerator) generateBlock(block *ast.BlockStmt) (bool, error) {
+	returned := false
+	for _, statement := range block.Statements {
+		if returned {
+			return false, &Error{Span: statement.Span(), Message: "statement after return is unreachable"}
+		}
+		switch statement := statement.(type) {
+		case *ast.VariableDecl:
+			value, err := generator.generateExpression(statement.Initializer)
+			if err != nil {
+				return false, err
+			}
+			symbol := generator.analysis.Declarations[statement]
+			if symbol == nil {
+				return false, &Error{Span: statement.Name.Span, Message: "missing resolved declaration symbol"}
+			}
+			slot := generator.slots[symbol.ID]
+			fmt.Fprintf(&generator.body, "  store %s %s, ptr %s\n", llvmType(symbol.Type), value, slot)
+		case *ast.Assignment:
+			symbol := generator.analysis.Assignments[statement]
+			if symbol == nil {
+				return false, &Error{Span: statement.Name.Span, Message: "missing resolved assignment symbol"}
+			}
+			slot := generator.slots[symbol.ID]
+			value, err := generator.generateExpression(statement.Value)
+			if err != nil {
+				return false, err
+			}
+			fmt.Fprintf(&generator.body, "  store %s %s, ptr %s\n", llvmType(symbol.Type), value, slot)
+		case *ast.ReturnStmt:
+			value, err := generator.generateExpression(statement.Value)
+			if err != nil {
+				return false, err
+			}
+			fmt.Fprintf(&generator.body, "  ret i32 %s\n", value)
+			returned = true
+		case *ast.PrintStmt:
+			if statement.String != nil {
+				generator.needsPrintString = true
+				fmt.Fprintf(&generator.body, "  call void @ml_print_string(ptr %s)\n", generator.stringNames[statement.String])
+				continue
+			}
+			value, err := generator.generateExpression(statement.Value)
+			if err != nil {
+				return false, err
+			}
+			if generator.analysis.ExpressionTypes[statement.Value] == semantic.Bool {
+				generator.needsPrintBool = true
+				wide := generator.valueName()
+				fmt.Fprintf(&generator.body, "  %s = zext i1 %s to i32\n", wide, value)
+				fmt.Fprintf(&generator.body, "  call void @ml_print_bool(i32 %s)\n", wide)
+			} else {
+				generator.needsPrintInt = true
+				fmt.Fprintf(&generator.body, "  call void @ml_print_int(i32 %s)\n", value)
+			}
+		case *ast.IfStmt:
+			condition, err := generator.generateExpression(statement.Condition)
+			if err != nil {
+				return false, err
+			}
+			blockID := generator.nextBlock
+			generator.nextBlock++
+			if statement.Else == nil {
+				fmt.Fprintf(&generator.body, "  br i1 %s, label %%if.then.%d, label %%if.end.%d\n", condition, blockID, blockID)
+				fmt.Fprintf(&generator.body, "if.then.%d:\n", blockID)
+				thenReturned, err := generator.generateBlock(statement.Then)
+				if err != nil {
+					return false, err
+				}
+				if !thenReturned {
+					fmt.Fprintf(&generator.body, "  br label %%if.end.%d\n", blockID)
+				}
+				fmt.Fprintf(&generator.body, "if.end.%d:\n", blockID)
+				continue
+			}
+			fmt.Fprintf(&generator.body, "  br i1 %s, label %%if.then.%d, label %%if.else.%d\n", condition, blockID, blockID)
+			fmt.Fprintf(&generator.body, "if.then.%d:\n", blockID)
+			thenReturned, err := generator.generateBlock(statement.Then)
+			if err != nil {
+				return false, err
+			}
+			if !thenReturned {
+				fmt.Fprintf(&generator.body, "  br label %%if.end.%d\n", blockID)
+			}
+			fmt.Fprintf(&generator.body, "if.else.%d:\n", blockID)
+			elseReturned, err := generator.generateBlock(statement.Else)
+			if err != nil {
+				return false, err
+			}
+			if !elseReturned {
+				fmt.Fprintf(&generator.body, "  br label %%if.end.%d\n", blockID)
+			}
+			if thenReturned && elseReturned {
+				returned = true
+			} else {
+				fmt.Fprintf(&generator.body, "if.end.%d:\n", blockID)
+			}
+		default:
+			return false, &Error{Span: statement.Span(), Message: fmt.Sprintf("unsupported Chapter 11 statement %T", statement)}
+		}
+	}
+	return returned, nil
+}
+
 func (generator *functionGenerator) preallocateVariables() error {
-	for _, statement := range generator.function.Body.Statements {
+	return generator.preallocateBlock(generator.function.Body)
+}
+
+func (generator *functionGenerator) preallocateBlock(block *ast.BlockStmt) error {
+	for _, statement := range block.Statements {
 		declaration, ok := statement.(*ast.VariableDecl)
-		if !ok {
-			continue
+		if ok {
+			symbol := generator.analysis.Declarations[declaration]
+			if symbol == nil {
+				return &Error{Span: declaration.Name.Span, Message: "missing resolved declaration symbol"}
+			}
+			slot := fmt.Sprintf("%%var.%d", generator.nextSlot)
+			generator.nextSlot++
+			generator.slots[symbol.ID] = slot
+			fmt.Fprintf(&generator.allocas, "  %s = alloca %s\n", slot, llvmType(symbol.Type))
 		}
-		symbol := generator.analysis.Declarations[declaration]
-		if symbol == nil {
-			return &Error{Span: declaration.Name.Span, Message: "missing resolved declaration symbol"}
+		if conditional, ok := statement.(*ast.IfStmt); ok {
+			if err := generator.preallocateBlock(conditional.Then); err != nil {
+				return err
+			}
+			if conditional.Else != nil {
+				if err := generator.preallocateBlock(conditional.Else); err != nil {
+					return err
+				}
+			}
 		}
-		slot := fmt.Sprintf("%%var.%d", generator.nextSlot)
-		generator.nextSlot++
-		generator.slots[symbol.ID] = slot
-		fmt.Fprintf(&generator.allocas, "  %s = alloca %s\n", slot, llvmType(symbol.Type))
 	}
 	return nil
 }
@@ -332,23 +395,32 @@ func collectStrings(program *ast.Program) (map[*ast.StringLiteral]string, string
 	var globals strings.Builder
 	index := 0
 	for _, function := range program.Functions {
-		for _, statement := range function.Body.Statements {
-			printStatement, ok := statement.(*ast.PrintStmt)
-			if !ok || printStatement.String == nil {
-				continue
-			}
-			name := fmt.Sprintf("@.str.%d", index)
-			index++
+		collectStringsFromBlock(function.Body, names, &globals, &index)
+	}
+	return names, globals.String()
+}
+
+func collectStringsFromBlock(block *ast.BlockStmt, names map[*ast.StringLiteral]string, globals *strings.Builder, index *int) {
+	for _, statement := range block.Statements {
+		printStatement, ok := statement.(*ast.PrintStmt)
+		if ok && printStatement.String != nil {
+			name := fmt.Sprintf("@.str.%d", *index)
+			*index++
 			names[printStatement.String] = name
 			value := append([]byte(printStatement.String.Token.Decoded), 0)
-			fmt.Fprintf(&globals, "%s = private unnamed_addr constant [%d x i8] c\"", name, len(value))
+			fmt.Fprintf(globals, "%s = private unnamed_addr constant [%d x i8] c\"", name, len(value))
 			for _, current := range value {
-				fmt.Fprintf(&globals, "\\%02X", current)
+				fmt.Fprintf(globals, "\\%02X", current)
 			}
 			globals.WriteString("\"\n")
 		}
+		if conditional, ok := statement.(*ast.IfStmt); ok {
+			collectStringsFromBlock(conditional.Then, names, globals, index)
+			if conditional.Else != nil {
+				collectStringsFromBlock(conditional.Else, names, globals, index)
+			}
+		}
 	}
-	return names, globals.String()
 }
 
 func llvmType(value semantic.Type) string {
