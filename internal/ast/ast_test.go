@@ -14,12 +14,14 @@ var (
 	_ ast.Expr = (*ast.BinaryExpr)(nil)
 	_ ast.Expr = (*ast.Identifier)(nil)
 	_ ast.Expr = (*ast.InputExpr)(nil)
+	_ ast.Expr = (*ast.CallExpr)(nil)
 	_ ast.Stmt = (*ast.ReturnStmt)(nil)
 	_ ast.Stmt = (*ast.VariableDecl)(nil)
 	_ ast.Stmt = (*ast.Assignment)(nil)
 	_ ast.Stmt = (*ast.PrintStmt)(nil)
 	_ ast.Stmt = (*ast.IfStmt)(nil)
 	_ ast.Stmt = (*ast.WhileStmt)(nil)
+	_ ast.Stmt = (*ast.CallStmt)(nil)
 )
 
 func TestConcreteNodesReturnTheirSourceSpan(t *testing.T) {
@@ -30,6 +32,7 @@ func TestConcreteNodesReturnTheirSourceSpan(t *testing.T) {
 	}{
 		{"program", &ast.Program{Source: source.Span{Start: 1, End: 2}}, source.Span{Start: 1, End: 2}},
 		{"function", &ast.FunctionDecl{Source: source.Span{Start: 2, End: 4}}, source.Span{Start: 2, End: 4}},
+		{"parameter", &ast.Parameter{Source: source.Span{Start: 3, End: 4}}, source.Span{Start: 3, End: 4}},
 		{"block", &ast.BlockStmt{Source: source.Span{Start: 4, End: 7}}, source.Span{Start: 4, End: 7}},
 		{"return", &ast.ReturnStmt{Source: source.Span{Start: 7, End: 11}}, source.Span{Start: 7, End: 11}},
 		{"integer", &ast.IntegerLiteral{Source: source.Span{Start: 11, End: 16}}, source.Span{Start: 11, End: 16}},
@@ -42,6 +45,8 @@ func TestConcreteNodesReturnTheirSourceSpan(t *testing.T) {
 		{"input", &ast.InputExpr{Source: source.Span{Start: 40, End: 47}}, source.Span{Start: 40, End: 47}},
 		{"string", &ast.StringLiteral{Source: source.Span{Start: 47, End: 52}}, source.Span{Start: 47, End: 52}},
 		{"print", &ast.PrintStmt{Source: source.Span{Start: 52, End: 60}}, source.Span{Start: 52, End: 60}},
+		{"call expression", &ast.CallExpr{Source: source.Span{Start: 60, End: 65}}, source.Span{Start: 60, End: 65}},
+		{"call statement", &ast.CallStmt{Source: source.Span{Start: 65, End: 71}}, source.Span{Start: 65, End: 71}},
 	}
 
 	for _, test := range tests {

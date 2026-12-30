@@ -81,8 +81,8 @@ func TestParseRejectsMalformedStructure(t *testing.T) {
 		{name: "duplicate EOF", input: "fn main(): int { return 0; }", mutate: duplicateEOF, wantLine: 1, wantColumn: 29, wantMessage: "EOF"},
 		{name: "empty source", input: "", wantLine: 1, wantColumn: 1, wantMessage: "fn"},
 		{name: "missing function name", input: "fn (): int { return 0; }", wantLine: 1, wantColumn: 4, wantMessage: "identifier"},
-		{name: "non-empty parameters", input: "fn main(x): int { return 0; }", wantLine: 1, wantColumn: 9, wantMessage: ")"},
-		{name: "non-int return type", input: "fn main(): bool { return 0; }", wantLine: 1, wantColumn: 12, wantMessage: "int"},
+		{name: "malformed parameter", input: "fn main(x): int { return 0; }", wantLine: 1, wantColumn: 10, wantMessage: ":"},
+		{name: "invalid return type", input: "fn main(): true { return 0; }", wantLine: 1, wantColumn: 12, wantMessage: "return type"},
 		{name: "unsupported statement", input: "fn main(): int { else {} }", wantLine: 1, wantColumn: 18, wantMessage: "return"},
 		{name: "missing semicolon", input: "fn main(): int { return 0 }", wantLine: 1, wantColumn: 27, wantMessage: ";"},
 		{name: "missing closing brace", input: "fn main(): int { return 0;", wantLine: 1, wantColumn: 27, wantMessage: "}"},
@@ -342,6 +342,19 @@ func TestParseWhile(t *testing.T) {
 	loop, ok := program.Functions[0].Body.Statements[0].(*ast.WhileStmt)
 	if !ok || len(loop.Body.Statements) != 1 {
 		t.Fatalf("loop = %#v", program.Functions[0].Body.Statements[0])
+	}
+}
+
+func TestParseFunctionParametersAndCalls(t *testing.T) {
+	program := parseSource(t, []byte("fn add(a: int, b: int): int { return a+b; } fn main(): int { add(1,2); return add(3,4); }"))
+	if len(program.Functions[0].Parameters) != 2 {
+		t.Fatalf("parameters=%d", len(program.Functions[0].Parameters))
+	}
+	if _, ok := program.Functions[1].Body.Statements[0].(*ast.CallStmt); !ok {
+		t.Fatalf("call statement=%T", program.Functions[1].Body.Statements[0])
+	}
+	if _, ok := program.Functions[1].Body.Statements[1].(*ast.ReturnStmt).Value.(*ast.CallExpr); !ok {
+		t.Fatal("return is not call")
 	}
 }
 

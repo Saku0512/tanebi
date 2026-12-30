@@ -33,9 +33,18 @@ type Program struct {
 type FunctionDecl struct {
 	Fn         token.Token
 	Name       token.Token
+	Parameters []*Parameter
 	ReturnType token.Token
 	Body       *BlockStmt
 	Source     source.Span
+}
+
+// Parameter declares one named function input.
+type Parameter struct {
+	Name   token.Token
+	Colon  token.Token
+	Type   token.Token
+	Source source.Span
 }
 
 // BlockStmt is a braced sequence of statements.
@@ -103,6 +112,13 @@ type WhileStmt struct {
 	Source    source.Span
 }
 
+// CallStmt evaluates a call and discards its result.
+type CallStmt struct {
+	Call      *CallExpr
+	Semicolon token.Token
+	Source    source.Span
+}
+
 // IntegerLiteral is an unvalidated decimal integer spelling.
 type IntegerLiteral struct {
 	Token  token.Token
@@ -125,6 +141,15 @@ type StringLiteral struct {
 type InputExpr struct {
 	Keyword    token.Token
 	LeftParen  token.Token
+	RightParen token.Token
+	Source     source.Span
+}
+
+// CallExpr invokes a user-defined function.
+type CallExpr struct {
+	Name       token.Token
+	LeftParen  token.Token
+	Arguments  []Expr
 	RightParen token.Token
 	Source     source.Span
 }
@@ -153,6 +178,7 @@ type BinaryExpr struct {
 
 func (node *Program) Span() source.Span        { return node.Source }
 func (node *FunctionDecl) Span() source.Span   { return node.Source }
+func (node *Parameter) Span() source.Span      { return node.Source }
 func (node *BlockStmt) Span() source.Span      { return node.Source }
 func (node *ReturnStmt) Span() source.Span     { return node.Source }
 func (node *VariableDecl) Span() source.Span   { return node.Source }
@@ -160,10 +186,12 @@ func (node *Assignment) Span() source.Span     { return node.Source }
 func (node *PrintStmt) Span() source.Span      { return node.Source }
 func (node *IfStmt) Span() source.Span         { return node.Source }
 func (node *WhileStmt) Span() source.Span      { return node.Source }
+func (node *CallStmt) Span() source.Span       { return node.Source }
 func (node *IntegerLiteral) Span() source.Span { return node.Source }
 func (node *BooleanLiteral) Span() source.Span { return node.Source }
 func (node *StringLiteral) Span() source.Span  { return node.Source }
 func (node *InputExpr) Span() source.Span      { return node.Source }
+func (node *CallExpr) Span() source.Span       { return node.Source }
 func (node *Identifier) Span() source.Span     { return node.Source }
 func (node *UnaryExpr) Span() source.Span      { return node.Source }
 func (node *BinaryExpr) Span() source.Span     { return node.Source }
@@ -174,10 +202,12 @@ func (*Assignment) stmtNode()   {}
 func (*PrintStmt) stmtNode()    {}
 func (*IfStmt) stmtNode()       {}
 func (*WhileStmt) stmtNode()    {}
+func (*CallStmt) stmtNode()     {}
 
 func (*IntegerLiteral) exprNode() {}
 func (*BooleanLiteral) exprNode() {}
 func (*InputExpr) exprNode()      {}
+func (*CallExpr) exprNode()       {}
 func (*Identifier) exprNode()     {}
 func (*UnaryExpr) exprNode()      {}
 func (*BinaryExpr) exprNode()     {}

@@ -119,3 +119,26 @@ func TestFormatShowsBooleanComparisonPrecedence(t *testing.T) {
 		t.Fatalf("Format() =\n%s\nwant:\n%s", got, want)
 	}
 }
+
+func TestFormatShowsParametersCallsAndVoidReturn(t *testing.T) {
+	program := &ast.Program{Functions: []*ast.FunctionDecl{{
+		Name:       token.Token{Literal: "apply"},
+		ReturnType: token.Token{Literal: "void"},
+		Parameters: []*ast.Parameter{{Name: token.Token{Literal: "value"}, Type: token.Token{Literal: "int"}}},
+		Body: &ast.BlockStmt{Statements: []ast.Stmt{
+			&ast.CallStmt{Call: &ast.CallExpr{Name: token.Token{Literal: "show"}, Arguments: []ast.Expr{&ast.Identifier{Token: token.Token{Literal: "value"}}}}},
+			&ast.ReturnStmt{},
+		}},
+	}}}
+	want := "Program\n" +
+		"└── Function apply -> void\n" +
+		"    ├── Parameter value: int\n" +
+		"    └── Block\n" +
+		"        ├── Call statement\n" +
+		"        │   └── Call show\n" +
+		"        │       └── Identifier value\n" +
+		"        └── Return\n"
+	if got := ast.Format(program); got != want {
+		t.Fatalf("Format() =\n%s\nwant:\n%s", got, want)
+	}
+}

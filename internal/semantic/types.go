@@ -8,6 +8,7 @@ const (
 	Invalid Type = iota
 	Int
 	Bool
+	Void
 )
 
 // String returns the source spelling of a type.
@@ -17,6 +18,8 @@ func (value Type) String() string {
 		return "int"
 	case Bool:
 		return "bool"
+	case Void:
+		return "void"
 	default:
 		return "invalid"
 	}

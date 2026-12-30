@@ -28,6 +28,9 @@ type Result struct {
 	Declarations    map[*ast.VariableDecl]*Symbol
 	Assignments     map[*ast.Assignment]*Symbol
 	Identifiers     map[*ast.Identifier]*Symbol
+	Parameters      map[*ast.Parameter]*Symbol
+	Calls           map[*ast.CallExpr]*FunctionSymbol
+	Functions       map[*ast.FunctionDecl]*FunctionSymbol
 	Symbols         []*Symbol
 }
 
@@ -42,8 +45,31 @@ func Analyze(program *ast.Program) (*Result, error) {
 			Declarations:    make(map[*ast.VariableDecl]*Symbol),
 			Assignments:     make(map[*ast.Assignment]*Symbol),
 			Identifiers:     make(map[*ast.Identifier]*Symbol),
+			Parameters:      make(map[*ast.Parameter]*Symbol),
+			Calls:           make(map[*ast.CallExpr]*FunctionSymbol),
+			Functions:       make(map[*ast.FunctionDecl]*FunctionSymbol),
 		},
 		nextSymbolID: 1,
+		functions:    make(map[string]*FunctionSymbol),
+	}
+	for _, function := range program.Functions {
+		parameterTypes := make([]Type, len(function.Parameters))
+		for index, parameter := range function.Parameters {
+			parameterTypes[index] = typeFromToken(parameter.Type)
+		}
+		symbol := &FunctionSymbol{Name: function.Name.Literal, Parameters: parameterTypes, ReturnType: typeFromToken(function.ReturnType), Declaration: function}
+		if _, exists := analyzer.functions[symbol.Name]; exists {
+			return nil, &Error{Span: function.Name.Span, Message: fmt.Sprintf("duplicate function %q", symbol.Name)}
+		}
+		analyzer.functions[symbol.Name] = symbol
+		analyzer.result.Functions[function] = symbol
+	}
+	main, ok := analyzer.functions["main"]
+	if !ok {
+		return nil, &Error{Message: "program must define main"}
+	}
+	if len(main.Parameters) != 0 || main.ReturnType != Int {
+		return nil, &Error{Span: main.Declaration.Name.Span, Message: "main must have no parameters and return int"}
 	}
 	for _, function := range program.Functions {
 		if err := analyzer.analyzeFunction(function); err != nil {
@@ -54,8 +80,10 @@ func Analyze(program *ast.Program) (*Result, error) {
 }
 
 type analyzer struct {
-	result       *Result
-	nextSymbolID SymbolID
+	result        *Result
+	nextSymbolID  SymbolID
+	functions     map[string]*FunctionSymbol
+	currentReturn Type
 }
 
 func (analyzer *analyzer) analyzeFunction(function *ast.FunctionDecl) error {
@@ -63,11 +91,21 @@ func (analyzer *analyzer) analyzeFunction(function *ast.FunctionDecl) error {
 		return &Error{Message: "function must have a body"}
 	}
 	scope := NewScope(nil)
+	analyzer.currentReturn = typeFromToken(function.ReturnType)
+	for _, parameter := range function.Parameters {
+		symbol := &Symbol{ID: analyzer.nextSymbolID, Name: parameter.Name.Literal, Type: typeFromToken(parameter.Type), Parameter: parameter}
+		if !scope.Define(symbol) {
+			return &Error{Span: parameter.Name.Span, Message: fmt.Sprintf("duplicate variable %q", parameter.Name.Literal)}
+		}
+		analyzer.nextSymbolID++
+		analyzer.result.Parameters[parameter] = symbol
+		analyzer.result.Symbols = append(analyzer.result.Symbols, symbol)
+	}
 	returned, err := analyzer.analyzeBlock(scope, function.Body)
 	if err != nil {
 		return err
 	}
-	if !returned {
+	if analyzer.currentReturn != Void && !returned {
 		return &Error{Span: function.Body.Span(), Message: "function must end with a return statement"}
 	}
 	return nil
@@ -110,12 +148,21 @@ func (analyzer *analyzer) analyzeBlock(scope *Scope, block *ast.BlockStmt) (bool
 			}
 			analyzer.result.Assignments[statement] = symbol
 		case *ast.ReturnStmt:
-			valueType, err := analyzer.analyzeExpression(scope, statement.Value)
-			if err != nil {
-				return false, err
-			}
-			if valueType != Int {
-				return false, typeMismatch(statement.Value.Span(), "return", Int, valueType)
+			if analyzer.currentReturn == Void {
+				if statement.Value != nil {
+					return false, &Error{Span: statement.Value.Span(), Message: "void function cannot return a value"}
+				}
+			} else {
+				if statement.Value == nil {
+					return false, &Error{Span: statement.Span(), Message: fmt.Sprintf("return requires %s value", analyzer.currentReturn)}
+				}
+				valueType, err := analyzer.analyzeExpression(scope, statement.Value)
+				if err != nil {
+					return false, err
+				}
+				if valueType != analyzer.currentReturn {
+					return false, typeMismatch(statement.Value.Span(), "return", analyzer.currentReturn, valueType)
+				}
 			}
 			returned = true
 		case *ast.PrintStmt:
@@ -155,6 +202,10 @@ func (analyzer *analyzer) analyzeBlock(scope *Scope, block *ast.BlockStmt) (bool
 			if _, err := analyzer.analyzeBlock(NewScope(scope), statement.Body); err != nil {
 				return false, err
 			}
+		case *ast.CallStmt:
+			if _, err := analyzer.analyzeCall(scope, statement.Call, true); err != nil {
+				return false, err
+			}
 		default:
 			return false, &Error{Span: statement.Span(), Message: fmt.Sprintf("unsupported statement %T", statement)}
 		}
@@ -170,6 +221,8 @@ func (analyzer *analyzer) analyzeExpression(scope *Scope, expression ast.Expr) (
 		return analyzer.recordType(expression, Bool), nil
 	case *ast.InputExpr:
 		return analyzer.recordType(expression, Int), nil
+	case *ast.CallExpr:
+		return analyzer.analyzeCall(scope, expression, false)
 	case *ast.Identifier:
 		symbol, ok := scope.Resolve(expression.Token.Literal)
 		if !ok {
@@ -262,10 +315,40 @@ func (analyzer *analyzer) recordType(expression ast.Expr, value Type) Type {
 }
 
 func typeFromToken(typeToken token.Token) Type {
+	if typeToken.Kind == token.VoidType {
+		return Void
+	}
 	if typeToken.Kind == token.BoolType {
 		return Bool
 	}
 	return Int
+}
+
+func (analyzer *analyzer) analyzeCall(scope *Scope, call *ast.CallExpr, asStatement bool) (Type, error) {
+	function, ok := analyzer.functions[call.Name.Literal]
+	if !ok {
+		return Invalid, &Error{Span: call.Name.Span, Message: fmt.Sprintf("undeclared function %q", call.Name.Literal)}
+	}
+	if len(call.Arguments) != len(function.Parameters) {
+		return Invalid, &Error{Span: call.Span(), Message: fmt.Sprintf("function %q expects %d arguments, got %d", function.Name, len(function.Parameters), len(call.Arguments))}
+	}
+	for index, argument := range call.Arguments {
+		actual, err := analyzer.analyzeExpression(scope, argument)
+		if err != nil {
+			return Invalid, err
+		}
+		if actual != function.Parameters[index] {
+			return Invalid, typeMismatch(argument.Span(), fmt.Sprintf("argument %d", index+1), function.Parameters[index], actual)
+		}
+	}
+	analyzer.result.Calls[call] = function
+	if function.ReturnType == Void && !asStatement {
+		return Invalid, &Error{Span: call.Span(), Message: "void call cannot be used as a value"}
+	}
+	if function.ReturnType != Void {
+		analyzer.recordType(call, function.ReturnType)
+	}
+	return function.ReturnType, nil
 }
 
 func undeclared(identifier token.Token) *Error {

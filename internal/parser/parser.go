@@ -22,7 +22,7 @@ func (err *Error) Error() string {
 	return fmt.Sprintf("%s:%d:%d: %s", err.Filename, err.Position.Line, err.Position.Column, err.Message)
 }
 
-// Parse converts a complete lexer token stream into the Chapter 12 AST subset.
+// Parse converts a complete lexer token stream into the Chapter 13 AST subset.
 func Parse(filename string, input []byte, tokens []token.Token) (*ast.Program, error) {
 	if len(tokens) == 0 || tokens[len(tokens)-1].Kind != token.EOF {
 		span := source.Span{Start: len(input), End: len(input)}
@@ -88,16 +88,40 @@ func (parser *parser) parseFunction() (*ast.FunctionDecl, error) {
 	if _, err := parser.expect(token.LeftParen, "("); err != nil {
 		return nil, err
 	}
+	parameters := make([]*ast.Parameter, 0)
+	if parser.current().Kind != token.RightParen {
+		for {
+			name, err := parser.expect(token.Identifier, "parameter name identifier")
+			if err != nil {
+				return nil, err
+			}
+			colon, err := parser.expect(token.Colon, ":")
+			if err != nil {
+				return nil, err
+			}
+			typeToken := parser.current()
+			if typeToken.Kind != token.IntType && typeToken.Kind != token.BoolType {
+				return nil, parser.unexpected("int or bool parameter type")
+			}
+			parser.advance()
+			parameters = append(parameters, &ast.Parameter{Name: name, Colon: colon, Type: typeToken, Source: source.Span{Start: name.Span.Start, End: typeToken.Span.End}})
+			if parser.current().Kind != token.Comma {
+				break
+			}
+			parser.advance()
+		}
+	}
 	if _, err := parser.expect(token.RightParen, ")"); err != nil {
 		return nil, err
 	}
 	if _, err := parser.expect(token.Colon, ":"); err != nil {
 		return nil, err
 	}
-	returnType, err := parser.expect(token.IntType, "int return type")
-	if err != nil {
-		return nil, err
+	returnType := parser.current()
+	if returnType.Kind != token.IntType && returnType.Kind != token.BoolType && returnType.Kind != token.VoidType {
+		return nil, parser.unexpected("return type")
 	}
+	parser.advance()
 	body, err := parser.parseBlock()
 	if err != nil {
 		return nil, err
@@ -106,6 +130,7 @@ func (parser *parser) parseFunction() (*ast.FunctionDecl, error) {
 	return &ast.FunctionDecl{
 		Fn:         fn,
 		Name:       name,
+		Parameters: parameters,
 		ReturnType: returnType,
 		Body:       body,
 		Source:     source.Span{Start: fn.Span.Start, End: body.Span().End},
@@ -147,6 +172,9 @@ func (parser *parser) parseStatement() (ast.Stmt, error) {
 	case token.Let:
 		return parser.parseVariableDeclaration()
 	case token.Identifier:
+		if parser.peek().Kind == token.LeftParen {
+			return parser.parseCallStatement()
+		}
 		return parser.parseAssignment()
 	case token.Print:
 		return parser.parsePrintStatement()
@@ -157,6 +185,18 @@ func (parser *parser) parseStatement() (ast.Stmt, error) {
 	default:
 		return nil, parser.unexpected("return, let, assignment, print, or }")
 	}
+}
+
+func (parser *parser) parseCallStatement() (*ast.CallStmt, error) {
+	call, err := parser.parseCall()
+	if err != nil {
+		return nil, err
+	}
+	semicolon, err := parser.expect(token.Semicolon, ";")
+	if err != nil {
+		return nil, err
+	}
+	return &ast.CallStmt{Call: call, Semicolon: semicolon, Source: source.Span{Start: call.Span().Start, End: semicolon.Span.End}}, nil
 }
 
 func (parser *parser) parseWhileStatement() (*ast.WhileStmt, error) {
@@ -304,9 +344,12 @@ func (parser *parser) parseReturnStatement() (*ast.ReturnStmt, error) {
 	if err != nil {
 		return nil, err
 	}
-	value, err := parser.parseExpression()
-	if err != nil {
-		return nil, err
+	var value ast.Expr
+	if parser.current().Kind != token.Semicolon {
+		value, err = parser.parseExpression()
+		if err != nil {
+			return nil, err
+		}
 	}
 	semicolon, err := parser.expect(token.Semicolon, ";")
 	if err != nil {
@@ -432,6 +475,9 @@ func (parser *parser) parsePrimary() (ast.Expr, error) {
 		return &ast.InputExpr{Keyword: keyword, LeftParen: leftParen, RightParen: rightParen, Source: source.Span{Start: keyword.Span.Start, End: rightParen.Span.End}}, nil
 	}
 	if parser.current().Kind == token.Identifier {
+		if parser.peek().Kind == token.LeftParen {
+			return parser.parseCall()
+		}
 		identifier := parser.advance()
 		return &ast.Identifier{Token: identifier, Source: identifier.Span}, nil
 	}
@@ -457,6 +503,36 @@ func (parser *parser) parsePrimary() (ast.Expr, error) {
 	return nil, parser.unexpected("identifier, literal expression, or (")
 }
 
+func (parser *parser) parseCall() (*ast.CallExpr, error) {
+	name, err := parser.expect(token.Identifier, "function name")
+	if err != nil {
+		return nil, err
+	}
+	left, err := parser.expect(token.LeftParen, "(")
+	if err != nil {
+		return nil, err
+	}
+	arguments := make([]ast.Expr, 0)
+	if parser.current().Kind != token.RightParen {
+		for {
+			argument, err := parser.parseExpression()
+			if err != nil {
+				return nil, err
+			}
+			arguments = append(arguments, argument)
+			if parser.current().Kind != token.Comma {
+				break
+			}
+			parser.advance()
+		}
+	}
+	right, err := parser.expect(token.RightParen, ")")
+	if err != nil {
+		return nil, err
+	}
+	return &ast.CallExpr{Name: name, LeftParen: left, Arguments: arguments, RightParen: right, Source: source.Span{Start: name.Span.Start, End: right.Span.End}}, nil
+}
+
 func isComparison(kind token.Kind) bool {
 	return kind == token.Less || kind == token.LessEqual || kind == token.Greater || kind == token.GreaterEqual
 }
@@ -466,6 +542,13 @@ func (parser *parser) current() token.Token {
 		return token.Token{Kind: token.EOF, Span: source.Span{Start: len(parser.input), End: len(parser.input)}}
 	}
 	return parser.tokens[parser.index]
+}
+
+func (parser *parser) peek() token.Token {
+	if parser.index+1 >= len(parser.tokens) {
+		return token.Token{Kind: token.EOF, Span: source.Span{Start: len(parser.input), End: len(parser.input)}}
+	}
+	return parser.tokens[parser.index+1]
 }
 
 func (parser *parser) expect(kind token.Kind, description string) (token.Token, error) {

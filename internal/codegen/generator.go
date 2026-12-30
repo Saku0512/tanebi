@@ -18,7 +18,7 @@ type Error struct {
 
 func (err *Error) Error() string { return err.Message }
 
-// Generate lowers a semantically analyzed Chapter 12 AST into textual LLVM IR.
+// Generate lowers a semantically analyzed Chapter 13 AST into textual LLVM IR.
 func Generate(program *ast.Program, analysis *semantic.Result) (string, error) {
 	if program == nil || len(program.Functions) == 0 {
 		return "", &Error{Message: "program must contain at least one function"}
@@ -102,6 +102,14 @@ func (generator *functionGenerator) generate() (string, error) {
 		return "", &Error{Message: "function must have a body"}
 	}
 	generator.slots = make(map[semantic.SymbolID]string)
+	for index, parameter := range generator.function.Parameters {
+		symbol := generator.analysis.Parameters[parameter]
+		slot := fmt.Sprintf("%%var.%d", generator.nextSlot)
+		generator.nextSlot++
+		generator.slots[symbol.ID] = slot
+		fmt.Fprintf(&generator.allocas, "  %s = alloca %s\n", slot, llvmType(symbol.Type))
+		fmt.Fprintf(&generator.body, "  store %s %%arg.%d, ptr %s\n", llvmType(symbol.Type), index, slot)
+	}
 	if err := generator.preallocateVariables(); err != nil {
 		return "", err
 	}
@@ -111,7 +119,11 @@ func (generator *functionGenerator) generate() (string, error) {
 		return "", err
 	}
 	if !returned {
-		return "", &Error{Span: generator.function.Body.Span(), Message: "Chapter 11 functions must end with a return statement"}
+		if generator.analysis.Functions[generator.function].ReturnType == semantic.Void {
+			generator.body.WriteString("  ret void\n")
+		} else {
+			return "", &Error{Span: generator.function.Body.Span(), Message: "non-void function must end with a return statement"}
+		}
 	}
 	if generator.needsArithmeticError {
 		generator.body.WriteString("arith.error:\n")
@@ -122,12 +134,20 @@ func (generator *functionGenerator) generate() (string, error) {
 		generator.body.WriteString("  unreachable\n")
 	}
 
+	functionSymbol := generator.analysis.Functions[generator.function]
 	name := generator.function.Name.Literal
 	if name != "main" {
 		name = "ml_user_" + name
 	}
 	var result strings.Builder
-	fmt.Fprintf(&result, "define i32 @%s() {\n", name)
+	fmt.Fprintf(&result, "define %s @%s(", llvmType(functionSymbol.ReturnType), name)
+	for index, parameterType := range functionSymbol.Parameters {
+		if index > 0 {
+			result.WriteString(", ")
+		}
+		fmt.Fprintf(&result, "%s %%arg.%d", llvmType(parameterType), index)
+	}
+	result.WriteString(") {\n")
 	result.WriteString("entry:\n")
 	result.WriteString(generator.allocas.String())
 	result.WriteString(generator.body.String())
@@ -165,11 +185,15 @@ func (generator *functionGenerator) generateBlock(block *ast.BlockStmt) (bool, e
 			}
 			fmt.Fprintf(&generator.body, "  store %s %s, ptr %s\n", llvmType(symbol.Type), value, slot)
 		case *ast.ReturnStmt:
-			value, err := generator.generateExpression(statement.Value)
-			if err != nil {
-				return false, err
+			if statement.Value == nil {
+				generator.body.WriteString("  ret void\n")
+			} else {
+				value, err := generator.generateExpression(statement.Value)
+				if err != nil {
+					return false, err
+				}
+				fmt.Fprintf(&generator.body, "  ret %s %s\n", llvmType(generator.analysis.ExpressionTypes[statement.Value]), value)
 			}
-			fmt.Fprintf(&generator.body, "  ret i32 %s\n", value)
 			returned = true
 		case *ast.PrintStmt:
 			if statement.String != nil {
@@ -251,8 +275,12 @@ func (generator *functionGenerator) generateBlock(block *ast.BlockStmt) (bool, e
 				fmt.Fprintf(&generator.body, "  br label %%while.cond.%d\n", blockID)
 			}
 			fmt.Fprintf(&generator.body, "while.end.%d:\n", blockID)
+		case *ast.CallStmt:
+			if _, err := generator.generateCall(statement.Call); err != nil {
+				return false, err
+			}
 		default:
-			return false, &Error{Span: statement.Span(), Message: fmt.Sprintf("unsupported Chapter 11 statement %T", statement)}
+			return false, &Error{Span: statement.Span(), Message: fmt.Sprintf("unsupported Chapter 13 statement %T", statement)}
 		}
 	}
 	return returned, nil
@@ -308,6 +336,8 @@ func (generator *functionGenerator) generateExpression(expression ast.Expr) (str
 		result := generator.valueName()
 		fmt.Fprintf(&generator.body, "  %s = call i32 @ml_input_int()\n", result)
 		return result, nil
+	case *ast.CallExpr:
+		return generator.generateCall(expression)
 	case *ast.Identifier:
 		symbol := generator.analysis.Identifiers[expression]
 		if symbol == nil {
@@ -443,18 +473,45 @@ func collectStringsFromBlock(block *ast.BlockStmt, names map[*ast.StringLiteral]
 			if conditional.Else != nil {
 				collectStringsFromBlock(conditional.Else, names, globals, index)
 			}
-			if loop, ok := statement.(*ast.WhileStmt); ok {
-				collectStringsFromBlock(loop.Body, names, globals, index)
-			}
+		}
+		if loop, ok := statement.(*ast.WhileStmt); ok {
+			collectStringsFromBlock(loop.Body, names, globals, index)
 		}
 	}
 }
 
 func llvmType(value semantic.Type) string {
+	if value == semantic.Void {
+		return "void"
+	}
 	if value == semantic.Bool {
 		return "i1"
 	}
 	return "i32"
+}
+
+func (generator *functionGenerator) generateCall(call *ast.CallExpr) (string, error) {
+	function := generator.analysis.Calls[call]
+	arguments := make([]string, len(call.Arguments))
+	for index, argument := range call.Arguments {
+		value, err := generator.generateExpression(argument)
+		if err != nil {
+			return "", err
+		}
+		arguments[index] = fmt.Sprintf("%s %s", llvmType(function.Parameters[index]), value)
+	}
+	name := function.Name
+	if name != "main" {
+		name = "ml_user_" + name
+	}
+	joined := strings.Join(arguments, ", ")
+	if function.ReturnType == semantic.Void {
+		fmt.Fprintf(&generator.body, "  call void @%s(%s)\n", name, joined)
+		return "", nil
+	}
+	result := generator.valueName()
+	fmt.Fprintf(&generator.body, "  %s = call %s @%s(%s)\n", result, llvmType(function.ReturnType), name, joined)
+	return result, nil
 }
 
 func (generator *functionGenerator) valueName() string {

@@ -11,4 +11,12 @@ type Symbol struct {
 	Name        string
 	Type        Type
 	Declaration *ast.VariableDecl
+	Parameter   *ast.Parameter
+}
+
+type FunctionSymbol struct {
+	Name        string
+	Parameters  []Type
+	ReturnType  Type
+	Declaration *ast.FunctionDecl
 }

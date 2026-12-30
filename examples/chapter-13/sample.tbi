@@ -1,0 +1,17 @@
+fn factorial(n: int): int {
+    if n <= 1 {
+        return 1;
+    } else {
+        return n * factorial(n - 1);
+    }
+}
+
+fn greet(): void {
+    print("factorial:");
+}
+
+fn main(): int {
+    greet();
+    print(factorial(5));
+    return 0;
+}

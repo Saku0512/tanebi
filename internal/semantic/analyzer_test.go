@@ -105,6 +105,81 @@ func TestAnalyzeAcceptsTypedPrintAndInput(t *testing.T) {
 	}
 }
 
+func TestAnalyzeAcceptsFunctionsForwardCallsAndVoidReturn(t *testing.T) {
+	program := parseProgram(t, `fn main(): int {
+    announce();
+    return add(20, 22);
+}
+fn add(left: int, right: int): int {
+    return left + right;
+}
+fn announce(): void {
+    return;
+}`)
+	result, err := semantic.Analyze(program)
+	if err != nil {
+		t.Fatalf("Analyze() error = %v", err)
+	}
+	if len(result.Functions) != 3 || len(result.Parameters) != 2 || len(result.Calls) != 2 {
+		t.Fatalf("result map sizes = functions %d, parameters %d, calls %d", len(result.Functions), len(result.Parameters), len(result.Calls))
+	}
+	add := program.Functions[1]
+	if result.Functions[add].ReturnType != semantic.Int || result.Parameters[add.Parameters[0]].Type != semantic.Int {
+		t.Fatalf("function facts = %+v, parameter = %+v", result.Functions[add], result.Parameters[add.Parameters[0]])
+	}
+}
+
+func TestAnalyzeRejectsFunctionErrors(t *testing.T) {
+	tests := []struct {
+		name        string
+		source      string
+		offender    string
+		wantMessage string
+	}{
+		{name: "duplicate function", source: "fn helper(): int { return 1; } fn helper(): int { return 2; } fn main(): int { return 0; }", offender: "helper(): int { return 2", wantMessage: `duplicate function "helper"`},
+		{name: "invalid main signature", source: "fn main(value: int): int { return value; }", offender: "main", wantMessage: "main must have no parameters and return int"},
+		{name: "undeclared function", source: "fn main(): int { return missing(); }", offender: "missing", wantMessage: `undeclared function "missing"`},
+		{name: "argument count", source: "fn add(x: int): int { return x; } fn main(): int { return add(); }", offender: "add();", wantMessage: `function "add" expects 1 arguments, got 0`},
+		{name: "argument type", source: "fn id(x: int): int { return x; } fn main(): int { return id(true); }", offender: "true", wantMessage: "argument 1 type mismatch: expected int, got bool"},
+		{name: "void value", source: "fn greet(): void {} fn main(): int { return greet(); }", offender: "greet();", wantMessage: "void call cannot be used as a value"},
+		{name: "void return value", source: "fn stop(): void { return 1; } fn main(): int { return 0; }", offender: "1", wantMessage: "void function cannot return a value"},
+		{name: "non-void empty return", source: "fn main(): int { return; }", offender: "return", wantMessage: "return requires int value"},
+		{name: "duplicate parameter", source: "fn same(x: int, x: int): int { return x; } fn main(): int { return same(1, 2); }", offender: "x: int): int", wantMessage: `duplicate variable "x"`},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			program := parseProgram(t, test.source)
+			_, err := semantic.Analyze(program)
+			if err == nil {
+				t.Fatal("Analyze() error = nil, want semantic error")
+			}
+			var semanticError *semantic.Error
+			if !errors.As(err, &semanticError) {
+				t.Fatalf("error type = %T, want *semantic.Error", err)
+			}
+			if semanticError.Message != test.wantMessage {
+				t.Fatalf("message = %q, want %q", semanticError.Message, test.wantMessage)
+			}
+			offset := strings.Index(test.source, test.offender)
+			if offset < 0 {
+				t.Fatalf("offender %q not found", test.offender)
+			}
+			if semanticError.Span.Start != offset {
+				t.Fatalf("span = %+v, want start %d", semanticError.Span, offset)
+			}
+		})
+	}
+}
+
+func TestAnalyzeRequiresMain(t *testing.T) {
+	program := parseProgram(t, "fn helper(): int { return 1; }")
+	_, err := semantic.Analyze(program)
+	if err == nil || err.Error() != "program must define main" {
+		t.Fatalf("Analyze() error = %v, want missing-main error", err)
+	}
+}
+
 func TestAnalyzeRejectsSemanticErrors(t *testing.T) {
 	tests := []struct {
 		name        string

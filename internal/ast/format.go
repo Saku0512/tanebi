@@ -29,10 +29,17 @@ func formatNode(node Node) formattedNode {
 		}
 		return formattedNode{label: "Program", children: children}
 	case *FunctionDecl:
+		children := make([]formattedNode, 0, len(node.Parameters)+1)
+		for _, parameter := range node.Parameters {
+			children = append(children, formatNode(parameter))
+		}
+		children = append(children, formatNode(node.Body))
 		return formattedNode{
 			label:    fmt.Sprintf("Function %s -> %s", node.Name.Literal, node.ReturnType.Literal),
-			children: []formattedNode{formatNode(node.Body)},
+			children: children,
 		}
+	case *Parameter:
+		return formattedNode{label: fmt.Sprintf("Parameter %s: %s", node.Name.Literal, node.Type.Literal)}
 	case *BlockStmt:
 		children := make([]formattedNode, 0, len(node.Statements))
 		for _, statement := range node.Statements {
@@ -40,6 +47,9 @@ func formatNode(node Node) formattedNode {
 		}
 		return formattedNode{label: "Block", children: children}
 	case *ReturnStmt:
+		if node.Value == nil {
+			return formattedNode{label: "Return"}
+		}
 		return formattedNode{label: "Return", children: []formattedNode{formatNode(node.Value)}}
 	case *VariableDecl:
 		return formattedNode{
@@ -61,6 +71,8 @@ func formatNode(node Node) formattedNode {
 		return formattedNode{label: "If", children: children}
 	case *WhileStmt:
 		return formattedNode{label: "While", children: []formattedNode{{label: "Condition", children: []formattedNode{formatNode(node.Condition)}}, {label: "Body", children: []formattedNode{formatNode(node.Body)}}}}
+	case *CallStmt:
+		return formattedNode{label: "Call statement", children: []formattedNode{formatNode(node.Call)}}
 	case *IntegerLiteral:
 		return formattedNode{label: "Integer " + node.Token.Literal}
 	case *BooleanLiteral:
@@ -69,6 +81,12 @@ func formatNode(node Node) formattedNode {
 		return formattedNode{label: fmt.Sprintf("String %q", node.Token.Decoded)}
 	case *InputExpr:
 		return formattedNode{label: "Input"}
+	case *CallExpr:
+		children := make([]formattedNode, 0, len(node.Arguments))
+		for _, argument := range node.Arguments {
+			children = append(children, formatNode(argument))
+		}
+		return formattedNode{label: "Call " + node.Name.Literal, children: children}
 	case *Identifier:
 		return formattedNode{label: "Identifier " + node.Token.Literal}
 	case *UnaryExpr:
