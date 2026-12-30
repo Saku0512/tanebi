@@ -160,6 +160,29 @@ func TestParseUnaryMinusIsRightAssociative(t *testing.T) {
 	requireInteger(t, inner.Operand, "1")
 }
 
+func TestParseUnaryRecordsParenthesizedOperand(t *testing.T) {
+	tests := []struct {
+		expression string
+		want       bool
+	}{
+		{expression: "-2147483648", want: false},
+		{expression: "-(2147483648)", want: true},
+		{expression: "-((2147483648))", want: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.expression, func(t *testing.T) {
+			unary, ok := returnValue(t, test.expression).(*ast.UnaryExpr)
+			if !ok {
+				t.Fatalf("expression type is not *ast.UnaryExpr")
+			}
+			if unary.OperandParenthesized != test.want {
+				t.Fatalf("OperandParenthesized = %t, want %t", unary.OperandParenthesized, test.want)
+			}
+		})
+	}
+}
+
 func TestParseRejectsMalformedExpression(t *testing.T) {
 	tests := []struct {
 		name        string

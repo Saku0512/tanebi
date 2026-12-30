@@ -61,9 +61,10 @@ type IntegerLiteral struct {
 
 // UnaryExpr applies one prefix operator to an operand.
 type UnaryExpr struct {
-	Operator token.Token
-	Operand  Expr
-	Source   source.Span
+	Operator             token.Token
+	Operand              Expr
+	OperandParenthesized bool
+	Source               source.Span
 }
 
 // BinaryExpr applies one infix operator to two operands.

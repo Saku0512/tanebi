@@ -215,14 +215,16 @@ func (parser *parser) parseMultiplicative() (ast.Expr, error) {
 func (parser *parser) parseUnary() (ast.Expr, error) {
 	if parser.current().Kind == token.Minus {
 		operator := parser.advance()
+		operandParenthesized := parser.current().Kind == token.LeftParen
 		operand, err := parser.parseUnary()
 		if err != nil {
 			return nil, err
 		}
 		return &ast.UnaryExpr{
-			Operator: operator,
-			Operand:  operand,
-			Source:   source.Span{Start: operator.Span.Start, End: operand.Span().End},
+			Operator:             operator,
+			Operand:              operand,
+			OperandParenthesized: operandParenthesized,
+			Source:               source.Span{Start: operator.Span.Start, End: operand.Span().End},
 		}, nil
 	}
 	return parser.parsePrimary()

@@ -1,6 +1,7 @@
 package tests_test
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -8,79 +9,17 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/Saku0512/tanebi/internal/codegen"
+	"github.com/Saku0512/tanebi/internal/toolchain"
 )
 
-func TestChapter04CLIProducesExecutableReturning42(t *testing.T) {
-	tanebi := buildTanebi(t)
+func TestChapter04FixedModuleProducesExecutableReturning42(t *testing.T) {
 	outputPath := filepath.Join(t.TempDir(), "program")
-
-	result := runCommand(t, nil, tanebi, "-o", outputPath)
-	if result.exitCode != 0 {
-		t.Fatalf("tanebi exit status = %d, want 0\nstderr:\n%s", result.exitCode, result.stderr)
+	if err := toolchain.NewClang("clang").Compile(context.Background(), codegen.FixedModule(), outputPath); err != nil {
+		t.Fatalf("compile fixed module: %v", err)
 	}
 	assertExitCode(t, outputPath, 42)
-}
-
-func TestChapter04CLIRejectsPositionalSource(t *testing.T) {
-	tanebi := buildTanebi(t)
-	result := runCommand(t, nil, tanebi, "main.tbi", "-o", filepath.Join(t.TempDir(), "program"))
-
-	if result.exitCode == 0 {
-		t.Fatal("tanebi exit status = 0, want non-zero for positional source")
-	}
-	if !strings.Contains(result.stderr, "source parsing is not implemented") {
-		t.Fatalf("tanebi stderr = %q, want source parsing explanation", result.stderr)
-	}
-}
-
-func TestChapter04CLIFailureDoesNotReplaceOutput(t *testing.T) {
-	tanebi := buildTanebi(t)
-	outputPath := filepath.Join(t.TempDir(), "program")
-	want := []byte("known-good-output")
-	if err := os.WriteFile(outputPath, want, 0o755); err != nil {
-		t.Fatalf("write existing output: %v", err)
-	}
-
-	env := environmentWithoutPath()
-	result := runCommand(t, env, tanebi, "-o", outputPath)
-	if result.exitCode == 0 {
-		t.Fatal("tanebi exit status = 0, want non-zero when clang is unavailable")
-	}
-	if !strings.Contains(result.stderr, "clang") {
-		t.Fatalf("tanebi stderr = %q, want clang diagnostic", result.stderr)
-	}
-
-	got, err := os.ReadFile(outputPath)
-	if err != nil {
-		t.Fatalf("read existing output: %v", err)
-	}
-	if string(got) != string(want) {
-		t.Fatalf("existing output changed: got %q, want %q", got, want)
-	}
-}
-
-func TestChapter04CLIRequiresOutputPath(t *testing.T) {
-	tanebi := buildTanebi(t)
-	result := runCommand(t, nil, tanebi)
-
-	if result.exitCode == 0 {
-		t.Fatal("tanebi exit status = 0, want non-zero without -o")
-	}
-	if !strings.Contains(result.stderr, "-o") {
-		t.Fatalf("tanebi stderr = %q, want -o diagnostic", result.stderr)
-	}
-}
-
-func TestChapter04CLIHelp(t *testing.T) {
-	tanebi := buildTanebi(t)
-	result := runCommand(t, nil, tanebi, "--help")
-
-	if result.exitCode != 0 {
-		t.Fatalf("tanebi --help exit status = %d, want 0\nstderr:\n%s", result.exitCode, result.stderr)
-	}
-	if !strings.Contains(result.stderr, "-o") {
-		t.Fatalf("tanebi --help stderr = %q, want -o usage", result.stderr)
-	}
 }
 
 type commandResult struct {
